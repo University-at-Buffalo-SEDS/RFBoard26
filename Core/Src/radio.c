@@ -528,7 +528,6 @@ static uint32_t radio_uart_flow_id_from_payload(const uint8_t *payload, size_t l
                                                 uint64_t *data_type_out) {
   size_t offset = 0U;
   uint64_t data_type = 0ULL;
-  uint64_t ignored = 0ULL;
   uint64_t source_address = 0ULL;
   uint8_t source_bytes[4];
 
