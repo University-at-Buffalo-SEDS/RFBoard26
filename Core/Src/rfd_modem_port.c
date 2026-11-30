@@ -53,7 +53,10 @@
 #define RFD_PROFILE_TX_ENCAPSULATION 0U
 #define RFD_PROFILE_RX_ENCAPSULATION 0U
 #endif
-#if defined(RADIO_PACKET_GAP_MS) && (RADIO_PACKET_GAP_MS < RFD_PROFILE_SERIAL_BREAK_MS + 5U)
+/* LoRa builds read no RFD profile and never talk to an RFD modem (the startup
+ * check is skipped), so the RFD serial-break bound applies to RFD builds only. */
+#if !RFBOARD_LORA_SCHEDULER && defined(RADIO_PACKET_GAP_MS) && \
+    (RADIO_PACKET_GAP_MS < RFD_PROFILE_SERIAL_BREAK_MS + 5U)
 #error "RADIO_PACKET_GAP_MS must be at least the modem serial break + 5 ms"
 #endif
 
