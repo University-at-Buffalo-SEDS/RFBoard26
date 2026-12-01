@@ -50,15 +50,16 @@ static inline uint8_t radio_turn_beacon_due(uint64_t net_ms, uint32_t period_ms,
   return 1U;
 }
 
-/* CAN-egress duplicate filter for radio copies of Abort and commands. The
+/* Radio-ingress duplicate filter for copies of Abort and commands. The
  * station now repeats an Abort in its safety slot every turn and the RRLS in
  * its own slot, all byte-identical copies of one SEDSnet packet; the router's
  * 16-entry recent-ID filter rolls over in well under a second of AV-bay
- * traffic. A packet whose exact bytes (length and trailing CRC32) already
- * went to CAN within the window is not sent again; the first copy always
- * goes. The window is shorter than the station SDK's retry span (400 ms
- * steps over 4.8 s), so a lost end-to-end ACK is still answered by a later
- * re-send reaching the FC. */
+ * traffic and would route a copy to CAN again. A packet whose exact bytes
+ * (type, length, trailing CRC32) arrived within the window is not routed
+ * again; the first copy always is. Applied on radio ingress only, never to
+ * the router's own CAN retransmissions. The window is shorter than the
+ * station SDK's retry span (400 ms steps over 4.8 s), so a lost end-to-end
+ * ACK is still answered by a later re-send. */
 #define RADIO_CAN_DEDUPE_ENTRIES 8U
 #define RADIO_CAN_DEDUPE_WINDOW_MS 1000U
 typedef struct {
@@ -85,7 +86,7 @@ static inline uint8_t radio_can_dedupe_seen(const radio_can_dedupe_t *c, uint32_
   return 0U;
 }
 
-/* Records a copy that was accepted for CAN (call only after it was queued). */
+/* Records a copy that was routed. */
 static inline void radio_can_dedupe_note(radio_can_dedupe_t *c, uint32_t key, uint32_t now_ms) {
   if (!key) return;
   c->key[c->next] = key;

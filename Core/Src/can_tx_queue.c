@@ -15,12 +15,15 @@
  * AV-bay CAN path is modelled to drop above about 50 frames/s. Controls and
  * ACKs (arbitration band below 0x80: ABORT, commands, receipts, heartbeat)
  * are never held; they still spend tokens. Metadata and data wait in FIFO
- * order (never dropped by pacing; the existing 1 s expiry still applies).
- * 0 disables pacing. Tokens are milli-frames. */
+ * order and are held at most CAN_TX_PACE_MAX_HOLD_MS, so pacing smooths a
+ * burst but never lets a packet reach the 1 s expiry (the bay simulation
+ * expired 45 discovery/data packets without this bound). 0 disables pacing.
+ * Tokens are milli-frames. */
 #ifndef CAN_TX_PACE_FRAMES_PER_S
 #define CAN_TX_PACE_FRAMES_PER_S 40U
 #endif
 #define CAN_TX_PACE_BURST 8
+#define CAN_TX_PACE_MAX_HOLD_MS 250U
 #if CAN_TX_PACE_FRAMES_PER_S > 0
 static int32_t pace_tokens = CAN_TX_PACE_BURST * 1000;
 static uint32_t pace_at;
@@ -163,7 +166,8 @@ void can_tx_queue_pump(void) {
             continue;
         }
 #if CAN_TX_PACE_FRAMES_PER_S > 0
-        if (head->id >= 0x80U && pace_tokens < 1000) {
+        if (head->id >= 0x80U && pace_tokens < 1000 &&
+            (uint32_t)(HAL_GetTick() - head->queued_ms) < CAN_TX_PACE_MAX_HOLD_MS) {
             ++g_can_tx_paced;
             break;
         }

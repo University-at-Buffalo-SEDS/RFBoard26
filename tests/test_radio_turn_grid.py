@@ -237,14 +237,18 @@ int main(void) {
 }
 ''')
 
-    def test_can_egress_filters_only_abort_flight_state_and_commands(self):
+    def test_radio_ingress_filters_only_abort_flight_state_and_commands(self):
         source = (ROOT / 'Core/Src/telemetry.c').read_text()
-        send = block(source, '/* Copies of one radio Abort/command reach CAN once per window. */', '/* Driver queue check')
-        self.assertIn('telemetry_can_dedupe_type(ty)', send)
-        # Seen before sending; recorded only after the CAN queue accepted it.
-        self.assertLess(send.index('radio_can_dedupe_seen'), send.index('telemetry_send_can_packet'))
-        self.assertIn('if (result == SEDS_OK) radio_can_dedupe_note', send)
-        types = block(source, 'static uint8_t telemetry_can_dedupe_type(', '\n}\n')
+        rx = block(source, 'static void telemetry_radio_rx_locked(', '\n}\n')
+        self.assertIn('telemetry_radio_copy_type(ty)', rx)
+        # Filtered before the router sees the copy; first copies recorded.
+        self.assertLess(rx.index('radio_can_dedupe_seen'), rx.index('seds_router_receive_packed_from_side_at'))
+        self.assertIn('radio_can_dedupe_note(&g_radio_copies, key, now);', rx)
+        # Never on CAN egress: the router's own CAN retransmissions are byte-identical.
+        send = block(source, 'static SedsResult tx_send_with_priority(const uint8_t *bytes, size_t len,\n'
+                     '                                        uint8_t priority, void *user) {', '\n}\n')
+        self.assertNotIn('dedupe', send)
+        types = block(source, 'static uint8_t telemetry_radio_copy_type(', '\n}\n')
         for ty in ('SEDS_DT_ABORT', 'SEDS_DT_FLIGHT_STATE', 'SEDS_DT_VALVE_COMMAND',
                    'SEDS_DT_FLIGHT_COMMAND', 'SEDS_DT_ACTUATOR_COMMAND'):
             self.assertIn(ty, types)

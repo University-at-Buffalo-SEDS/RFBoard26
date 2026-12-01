@@ -237,7 +237,7 @@ int main(void){
 
     def test_egress_pacing(self):
         # Data/metadata leave CAN at <= 40 frames/s after a burst of 8, in FIFO
-        # order and without drops; controls (band < 0x80: ABORT, commands,
+        # order and without drops, held at most 250 ms; controls (band < 0x80: ABORT, commands,
         # ACKs) are never held, even with the bucket empty.
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)
@@ -282,12 +282,16 @@ int main(void){
  for(unsigned ms=0;ms<1000 && g_can_tx_pending;ms++){tick++;can_tx_queue_service();}
  assert(sent==30 && !g_can_tx_expired);         /* all delivered, none expired */
  for(unsigned i=0;i<30;i++)assert(order[i]==i);  /* FIFO */
- /* Refilled bucket: a burst of 8, then one frame per 25 ms (40 frames/s). */
+ /* Refilled bucket: a burst of 8, then one frame per 25 ms (40 frames/s),
+  * but no packet is held longer than 250 ms by pacing. */
  tick+=1000;sent=0;
  for(unsigned i=0;i<30;i++){d[0]=(uint8_t)i;assert(can_tx_queue_submit(d,40,0x105)==HAL_OK);}
  assert(sent==8);
- unsigned before=sent;for(unsigned ms=0;ms<500;ms++){tick++;can_tx_queue_service();}
- assert(sent-before>=19 && sent-before<=21);    /* 20 frames in 500 ms */
+ for(unsigned ms=0;ms<240;ms++){tick++;can_tx_queue_service();}
+ assert(sent>=8+9 && sent<=8+10);                /* 40 frames/s */
+ for(unsigned ms=0;ms<20;ms++){tick++;can_tx_queue_service();}
+ assert(sent==30 && !g_can_tx_expired);          /* held at most 250 ms */
+ for(unsigned i=0;i<30;i++)assert(order[i]==i);
  /* An ABORT/command (band < 0x80) goes at once with the bucket empty, ahead
   * of the paced data, and is never held. */
  d[0]=0xAB;unsigned s=sent;assert(can_tx_queue_submit(d,40,0x001)==HAL_OK);

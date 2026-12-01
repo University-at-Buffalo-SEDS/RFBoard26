@@ -94,7 +94,7 @@ late GS arrival places the delay in the modem or air link.
 With network time locked (error bound at most 4 ms) RF's 200 ms air turns
 sit on a network-time grid and RF sends a 6-byte turn beacon (UART command
 frame `A6 5B`, payload `"RB"`, version, turn index, flags, flight state)
-every turn. Repeated copies of one Abort or command reach CAN once per
+every turn. Repeated radio copies of one Abort or command are routed once per
 second, and CAN egress other than controls/ACKs is paced to 40 frames/s.
 See [docs/rfd900-air-budget.md](docs/rfd900-air-budget.md#turn-grid-on-network-time).
 

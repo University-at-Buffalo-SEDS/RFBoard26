@@ -98,15 +98,19 @@ The station repeats an Abort in its safety slot every turn and the RRLS in
 its own slot, all byte-identical copies of one SEDSnet packet. The router's
 recent-ID filter (`SEDSNET_MAX_RECENT_RX_IDS` = 16, unchanged) rolls over in
 well under a second of AV-bay traffic, after which a copy is routed to CAN
-again. RF's CAN side callback therefore drops a copy of an ABORT,
+again. RF's radio receive path therefore drops a copy of an ABORT,
 FLIGHT_STATE, VALVE_COMMAND, FLIGHT_COMMAND or ACTUATOR_COMMAND packet whose
-type, length and trailing CRC32 already went to CAN within 1000 ms (an
-8-entry cache, 64 B). The first copy always goes, and a copy is remembered
-only once the CAN queue accepted it. The 1 s window is shorter than the
-station SDK's retry span (400 ms steps over 4.8 s), so if an end-to-end ACK
-was lost, a later re-send still reaches the FC and is answered. Ten radio
-copies of one Abort in a second become one CAN packet.
-`g_telemetry_can_duplicates_dropped` counts the copies dropped.
+type, length and trailing CRC32 already arrived within 1000 ms (an 8-entry
+cache, 64 B), before the router sees it. The first copy is always routed.
+The filter is on radio ingress only: the router's own CAN retransmissions
+are byte-identical too, and filtering CAN egress stalled managed-variable
+delivery in the bay simulation. The 1 s window is shorter than the station
+SDK's retry span (400 ms steps over 4.8 s), so if an end-to-end ACK was
+lost, a later re-send still reaches the router and is answered. Ten radio
+copies of one Abort in a second become one routed packet.
+`g_telemetry_radio_copies_dropped` counts the copies dropped. Copies inside
+a compact bundle (no top-level type) are not filtered; the router's
+recent-ID filter still applies to them.
 BOARD_RECOVERY_REQUEST and other types are never filtered.
 
 `can_tx_queue.c` paces CAN egress with a token bucket of 40 CAN frames/s and
@@ -116,8 +120,11 @@ scheduling options" and "Custom RF frontend mesh design"; the knee itself is
 still to be measured on the bench). Packets in the control band (arbitration
 ID below 0x80: ABORT, commands, ACKs and the heartbeat) are never held; they
 go ahead of paced traffic and still spend tokens, down to -8. Metadata and
-data wait in FIFO order and are not dropped by pacing; the existing 1 s
-queue expiry and admission limits still apply. `g_can_tx_paced` counts the
+data wait in FIFO order, at most 250 ms each, so pacing smooths a burst but
+never lets a packet reach the queue's 1 s expiry (without that bound the
+RF + FC bay simulation expired 45 packets in 16 s); a sustained load above
+40 frames/s therefore still leaves, about 250 ms late. Admission limits are
+unchanged. `g_can_tx_paced` counts the
 pump passes that pacing held.
 
 ## Air-time limiter (profiles without turns)

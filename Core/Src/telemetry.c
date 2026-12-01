@@ -469,15 +469,6 @@ static uint64_t node_now_since_ms(void *user) {
   return now - s.start_time;
 }
 
-/* Copies of one radio Abort/command reach CAN once per window. */
-volatile uint32_t g_telemetry_can_duplicates_dropped RF_HEALTH_PROBE = 0U;
-static radio_can_dedupe_t g_can_dedupe;
-static uint8_t telemetry_can_dedupe_type(uint32_t ty) {
-  return ty == (uint32_t)SEDS_DT_ABORT || ty == (uint32_t)SEDS_DT_FLIGHT_STATE ||
-      ty == (uint32_t)SEDS_DT_VALVE_COMMAND || ty == (uint32_t)SEDS_DT_FLIGHT_COMMAND ||
-      ty == (uint32_t)SEDS_DT_ACTUATOR_COMMAND;
-}
-
 static SedsResult tx_send_with_priority(const uint8_t *bytes, size_t len,
                                         uint8_t priority, void *user) {
   (void)user;
@@ -487,17 +478,7 @@ static SedsResult tx_send_with_priority(const uint8_t *bytes, size_t len,
   }
   sim_probe_observe_can_tx(bytes, len);
 
-  const uint32_t ty = sim_probe_packed_data_type(bytes, len);
-  const uint32_t key = len <= 0xFFFFU && telemetry_can_dedupe_type(ty)
-      ? radio_can_dedupe_key(ty, bytes, (uint16_t)len) : 0U;
-  const uint32_t now = HAL_GetTick();
-  if (radio_can_dedupe_seen(&g_can_dedupe, key, now)) {
-    ++g_telemetry_can_duplicates_dropped;
-    return SEDS_OK;
-  }
-  const SedsResult result = telemetry_send_can_packet(bytes, len, priority);
-  if (result == SEDS_OK) radio_can_dedupe_note(&g_can_dedupe, key, now);
-  return result;
+  return telemetry_send_can_packet(bytes, len, priority);
 }
 
 /* Driver queue check: a relayed reliable copy every owner already ACKed. */
@@ -592,6 +573,18 @@ static void telemetry_can_rx(const uint8_t *data, size_t len, void *user) {
 }
 
 
+/* Radio copies of one Abort/command are routed once per window: filtered on
+ * radio ingress, so the router's own CAN retransmissions are untouched. */
+volatile uint32_t g_telemetry_radio_copies_dropped RF_HEALTH_PROBE = 0U;
+#ifdef TELEMETRY_ENABLED
+static radio_can_dedupe_t g_radio_copies;
+static uint8_t telemetry_radio_copy_type(uint32_t ty) {
+  return ty == (uint32_t)SEDS_DT_ABORT || ty == (uint32_t)SEDS_DT_FLIGHT_STATE ||
+      ty == (uint32_t)SEDS_DT_VALVE_COMMAND || ty == (uint32_t)SEDS_DT_FLIGHT_COMMAND ||
+      ty == (uint32_t)SEDS_DT_ACTUATOR_COMMAND;
+}
+#endif
+
 static void telemetry_radio_rx_locked(const uint8_t *data, size_t len, void *user) {
   (void)user;
   if (radio_uart_handle_profile_request(data, len,
@@ -620,6 +613,18 @@ static void telemetry_radio_rx_locked(const uint8_t *data, size_t len, void *use
   printf("\r\n");
 #endif
 
+  {
+    const uint32_t ty = sim_probe_packed_data_type(data, len);
+    const uint32_t key = len <= 0xFFFFU && telemetry_radio_copy_type(ty)
+        ? radio_can_dedupe_key(ty, data, (uint16_t)len) : 0U;
+    const uint32_t now = HAL_GetTick();
+    if (radio_can_dedupe_seen(&g_radio_copies, key, now)) {
+      ++g_telemetry_radio_copies_dropped;
+      g_radio_link_seen = 1U;
+      return;
+    }
+    radio_can_dedupe_note(&g_radio_copies, key, now);
+  }
   if (g_radio_side_id >= 0) {
     /* Stamped with the UART RX event that completed the frame. */
     (void)seds_router_receive_packed_from_side_at(
