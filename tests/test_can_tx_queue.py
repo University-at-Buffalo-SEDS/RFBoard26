@@ -228,6 +228,76 @@ int main(void){
   can_tx_queue_service();assert(allocations==frees&&!g_can_tx_queue_bytes);}
 }
 ''')
+            # Ownership/order/recovery with a frozen tick: egress pacing off
+            # here; test_egress_pacing covers it.
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
+                            '-DCAN_TX_PACE_FRAMES_PER_S=0',
+                            '-I',str(p),str(ROOT/'Core/Src/can_tx_queue.c'),str(p/'test.c'),'-o',str(p/'test')],check=True)
+            subprocess.run([str(p/'test')],check=True)
+
+    def test_egress_pacing(self):
+        # Data/metadata leave CAN at <= 40 frames/s after a burst of 8, in FIFO
+        # order and without drops; controls (band < 0x80: ABORT, commands,
+        # ACKs) are never held, even with the bucket empty.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            (p/'can_bus.h').write_text('''#pragma once
+#include <stdint.h>
+#include <stddef.h>
+typedef int HAL_StatusTypeDef;
+#define HAL_OK 0
+#define HAL_ERROR 1
+#define HAL_BUSY 2
+HAL_StatusTypeDef can_bus_send_bytes(const uint8_t*,size_t,uint32_t);
+''')
+            (p/'can_tx_queue.h').write_text((ROOT/'Core/Inc/can_tx_queue.h').read_text())
+            (p/'can_link.h').write_text((ROOT/'Core/Inc/can_link.h').read_text())
+            (p/'board_clock_us.h').write_text('''#pragma once
+#include <stdint.h>
+static inline uint64_t board_now_us(void){return 0;}
+''')
+            (p/'main.h').write_text('''#include <stdint.h>
+extern uint32_t irq;
+static inline uint32_t __get_PRIMASK(void){return irq;}
+static inline void __disable_irq(void){irq=1;}
+static inline void __set_PRIMASK(uint32_t n){irq=n;}
+uint32_t HAL_GetTick(void);
+''')
+            (p/'test.c').write_text(r'''
+#include "can_tx_queue.h"
+#include <assert.h>
+#include <stdlib.h>
+uint32_t irq;static uint32_t tick=5000;static unsigned sent;static uint32_t order[256];
+extern volatile uint32_t g_can_tx_pending,g_can_tx_expired,g_can_tx_paced;
+uint32_t HAL_GetTick(void){return tick;}
+uint32_t can_bus_latest_tx_buffer(void){return 1U;}
+void *telemetry_can_tx_allocate_priority(size_t n,uint8_t c){(void)c;return malloc(n);}
+void telemetryFree(void *p){free(p);}
+HAL_StatusTypeDef can_bus_send_bytes(const uint8_t *b,size_t n,uint32_t id){(void)n;(void)id;assert(sent<256);order[sent++]=b[0];return HAL_OK;}
+int main(void){
+ uint8_t d[40]={0};
+ /* 30 single-frame data packets at once (a radio turn's uplink bundle). */
+ for(unsigned i=0;i<30;i++){d[0]=(uint8_t)i;assert(can_tx_queue_submit(d,40,0x101)==HAL_OK);}
+ assert(sent==8 && g_can_tx_paced>0);           /* burst of 8 */
+ for(unsigned ms=0;ms<1000 && g_can_tx_pending;ms++){tick++;can_tx_queue_service();}
+ assert(sent==30 && !g_can_tx_expired);         /* all delivered, none expired */
+ for(unsigned i=0;i<30;i++)assert(order[i]==i);  /* FIFO */
+ /* Refilled bucket: a burst of 8, then one frame per 25 ms (40 frames/s). */
+ tick+=1000;sent=0;
+ for(unsigned i=0;i<30;i++){d[0]=(uint8_t)i;assert(can_tx_queue_submit(d,40,0x105)==HAL_OK);}
+ assert(sent==8);
+ unsigned before=sent;for(unsigned ms=0;ms<500;ms++){tick++;can_tx_queue_service();}
+ assert(sent-before>=19 && sent-before<=21);    /* 20 frames in 500 ms */
+ /* An ABORT/command (band < 0x80) goes at once with the bucket empty, ahead
+  * of the paced data, and is never held. */
+ d[0]=0xAB;unsigned s=sent;assert(can_tx_queue_submit(d,40,0x001)==HAL_OK);
+ assert(sent==s+1 && order[s]==0xAB);
+ d[0]=0xAC;assert(can_tx_queue_submit(d,40,0x001)==HAL_OK);assert(sent==s+2);
+ for(unsigned ms=0;ms<2000 && g_can_tx_pending;ms++){tick++;can_tx_queue_service();}
+ assert(!g_can_tx_pending && !g_can_tx_expired);
+ return 0;
+}
+''')
             subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
                             '-I',str(p),str(ROOT/'Core/Src/can_tx_queue.c'),str(p/'test.c'),'-o',str(p/'test')],check=True)
             subprocess.run([str(p/'test')],check=True)

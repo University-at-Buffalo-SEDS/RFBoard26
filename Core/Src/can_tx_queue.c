@@ -10,6 +10,22 @@
 #define CAN_TX_MAX_PENDING 48U
 #define CAN_TX_MAX_AGE_MS 1000U
 #define CAN_TX_PUMP_FRAMES 3U
+/* Egress pacing (docs/rfd900-air-budget.md, "CAN egress pacing"): a radio
+ * turn can release a whole bundle of uplink frames onto CAN at once, and the
+ * AV-bay CAN path is modelled to drop above about 50 frames/s. Controls and
+ * ACKs (arbitration band below 0x80: ABORT, commands, receipts, heartbeat)
+ * are never held; they still spend tokens. Metadata and data wait in FIFO
+ * order (never dropped by pacing; the existing 1 s expiry still applies).
+ * 0 disables pacing. Tokens are milli-frames. */
+#ifndef CAN_TX_PACE_FRAMES_PER_S
+#define CAN_TX_PACE_FRAMES_PER_S 40U
+#endif
+#define CAN_TX_PACE_BURST 8
+#if CAN_TX_PACE_FRAMES_PER_S > 0
+static int32_t pace_tokens = CAN_TX_PACE_BURST * 1000;
+static uint32_t pace_at;
+volatile uint32_t g_can_tx_paced;
+#endif
 
 /* These hooks are foreground-only and preserve allocator emergency headroom. */
 extern void *telemetry_can_tx_allocate_priority(size_t bytes, uint8_t protected_control);
@@ -130,12 +146,28 @@ static void reap(void) {
 
 void can_tx_queue_pump(void) {
     const uint32_t saved = lock();
+#if CAN_TX_PACE_FRAMES_PER_S > 0
+    {
+        const uint32_t now = HAL_GetTick();
+        uint32_t elapsed = now - pace_at;
+        pace_at = now;
+        if (elapsed > 1000U) elapsed = 1000U;
+        pace_tokens += (int32_t)(elapsed * CAN_TX_PACE_FRAMES_PER_S);
+        if (pace_tokens > CAN_TX_PACE_BURST * 1000) pace_tokens = CAN_TX_PACE_BURST * 1000;
+    }
+#endif
     for (unsigned work = 0; head && work < CAN_TX_PUMP_FRAMES; ++work) {
         if ((uint32_t)(HAL_GetTick() - head->queued_ms) >= CAN_TX_MAX_AGE_MS) {
             ++g_can_tx_expired;
             retire_head();
             continue;
         }
+#if CAN_TX_PACE_FRAMES_PER_S > 0
+        if (head->id >= 0x80U && pace_tokens < 1000) {
+            ++g_can_tx_paced;
+            break;
+        }
+#endif
         /* Link format v2 (can_link.h): no payload header; the frame kind
          * and padding ride in the identifier and the padding bytes. */
         uint8_t frame[CAN_LINK_FRAME_BYTES];
@@ -146,6 +178,9 @@ void can_tx_queue_pump(void) {
         /* HAL copies into message RAM synchronously, but never waits for wire
          * completion. BUSY/error retains this exact fragment for later service. */
         if (can_bus_send_bytes(frame, used, wire_id) != HAL_OK) break;
+#if CAN_TX_PACE_FRAMES_PER_S > 0
+        if (pace_tokens > -CAN_TX_PACE_BURST * 1000) pace_tokens -= 1000;
+#endif
         head->offset += take;
         if (head->offset == head->len) {
             if (head->watched && watch_state == 2U) {
