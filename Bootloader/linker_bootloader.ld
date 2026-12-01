@@ -8,13 +8,15 @@ PHDRS
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 16K
+  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 32K
   RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 112K
 }
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 _Min_Heap_Size = 0;
-_Min_Stack_Size = 0x800;
+/* Ed25519 verification (Monocypher, ~2 KiB) runs on top of the 256-byte
+ * validation chunk and the core's call chain. */
+_Min_Stack_Size = 0x2000;
 
 SECTIONS
 {

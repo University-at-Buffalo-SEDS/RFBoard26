@@ -8,9 +8,9 @@
     "ram_regions": [
       {"name": "sram", "base": 536870912, "size": 114688}
     ],
-    "bootloader_size": 16384,
-    "slot_a_base": 134234112,
-    "slot_a_size": 475136,
+    "bootloader_size": 32768,
+    "slot_a_base": 134250496,
+    "slot_a_size": 458752,
     "erase_size": 2048,
     "write_alignment": 8,
     "sedsnet_pool": 44000,
@@ -39,6 +39,7 @@
   },
   "execution": {
     "factory_boot_success_symbol": "_tx_thread_schedule",
+    "factory_boot_ms": 1000,
     "virtual_time_ms": 250,
     "sample_count": 7,
     "memory_probe_warmup_samples": 5,
