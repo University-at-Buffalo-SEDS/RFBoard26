@@ -1,7 +1,7 @@
 # LaunchCore 3.0 security model
 
 RFBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore
-`5fc15d9`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
+3.0.0, `125b7db`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
 signature on every application image it installs or boots, and trusts only
 the team signing key. LaunchCore's own documents describe the model in full:
 `docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md`
@@ -95,7 +95,7 @@ The application keeps LaunchCore's software CRC-32 and is within a few bytes of 
 
 This board's bootloader has no recovery link (LCRP), so it keeps no provisioning record: provisioning records are installed only over LCRP (LaunchCore `docs/provisioning.md`). SEDSnet cryptography is disabled in this firmware and no end-to-end key is compiled in today. Follow-up: if the board later gets an LCRP link (UART/USB) and SEDSnet cryptography, add a one-page provisioning region and move the E2E key into it.
 
-## Factory flash, adoption and recovery (LaunchCore `5fc15d9`)
+## Factory flash, adoption and recovery (LaunchCore 3.0.0)
 
 On 2026-11-30 a DAQ factory flash left the board in the bootloader: the factory
 image's sequence-1 metadata record in metadata0 lost to a sequence-174 record
