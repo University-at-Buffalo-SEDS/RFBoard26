@@ -411,7 +411,7 @@ static volatile uint8_t g_tx_turn_open;
 static volatile uint8_t g_tx_turn_writing, g_tx_turn_has_end;
 static volatile uint32_t g_tx_turn_last_end_ms;
 /* Turn grid on SEDSnet network time (GroundStation26 docs/backend/
- * rfd-modem-check.md "Turn grid and slots"): turn k starts where network
+ * radio-slot-grid.md): turn k starts where network
  * time % period == 0, so ground stations place their gap slots through
  * missed bursts. One word, written by the telemetry thread every loop pass
  * and read here: bit 31 locked, bits 0..15 (network - local ms) % period.
