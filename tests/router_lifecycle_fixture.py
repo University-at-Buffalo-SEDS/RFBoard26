@@ -74,7 +74,7 @@ def assemble(root):
                  'GATEWAY_SIDE_TRANSPORT_TEMPLATES', 'TELEMETRY_ROUTER_RETRY_MS',
                  'CAN_TX_FRAGMENT_PAYLOAD_BYTES', 'CAN_TX_ALIGNED_FRAME_BYTES',
                  'CAN_LINK_FRAME_BYTES', 'CAN_LINK_MAX_PACKET',
-                 'TELEMETRY_UART_MAX_PAYLOAD', 'TELEMETRY_SERVICE_RETRY_MS',
+                 'TELEMETRY_UART_MAX_PAYLOAD', 'TELEMETRY_SERVICE_RETRY_MS', 'BOARD_CAN_NOMINAL_BIT_RATE',
                  'TELEMETRY_SERVICE_TIMESYNC', 'TELEMETRY_SERVICE_OTA',
                  'TELEMETRY_SERVICE_UNDERGLOW', 'TELEMETRY_SERVICE_FLIGHT_STATE',
                  'TELEMETRY_SERVICE_ALL')
@@ -88,6 +88,10 @@ def assemble(root):
             match = re.search(r'(?m)^#define ' + name + r'\s+([^\n]+)', text)
             if match:
                 declarations += ['#undef ' + name, '#define ' + name + ' ' + match[1]]
+    # SEDSnet 9 link estimates declared where the sides are created.
+    for header in ('sedsnet_link_estimate.h', 'rf_sedsnet_links.h'):
+        if (root / 'Core/Inc' / header).is_file():
+            declarations.append('#include "' + header + '"')
     program = program.replace('@@BOARD_DECLARATIONS@@', '\n'.join(declarations))
     if '@@STARTUP_RETRY_LOOP@@' in program:
         text = masked(source)

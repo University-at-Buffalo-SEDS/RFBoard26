@@ -1,4 +1,5 @@
 #include "board_clock_us.h"
+#include "rf_sedsnet_links.h"
 #include "can_tx_queue.h"
 #include "board_commissioning.h"
 
@@ -1178,6 +1179,8 @@ static SedsResult init_telemetry_router_locked(void) {
     return SEDS_ERR;
   }
 #endif
+  /* SEDSnet 9: declared CAN/radio link estimates and radio FEC parameters. */
+  rf_sedsnet_configure_links(r, g_can_side_id, g_radio_side_id, RF_RFD_SERIAL_BREAK_MS);
   telemetry_memory_profile_mark(3U);
 
   /* The router and both relay sides exist. Everything below is an optional

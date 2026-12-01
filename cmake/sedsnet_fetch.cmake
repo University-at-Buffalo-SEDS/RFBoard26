@@ -10,6 +10,18 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 
 include("${CMAKE_CURRENT_LIST_DIR}/sedsnet_profile.cmake")
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "Build SEDSNet for an embedded target" FORCE)
+# SEDSnet 9 multipath scheduling learns each side's one-way latency, drain
+# rate, loss and RX liveness (about 3.5 KB of flash). The sides' links are
+# also declared (seds_router_set_side_link_estimate) where they are created.
+set(SEDSNET_PATH_ESTIMATION ON CACHE BOOL
+    "Measure link latency/rate/loss/liveness for SEDSnet multipath scheduling" FORCE)
+# Packet FEC, one XOR repair per block (SEDSnet `fec-xor`, the RF board
+# profile): FecParams::RADIO on the radio side (an AUTO compact-bundle side is
+# RADIO too); the CAN side stays AUTO and repairs only toward a single peer that
+# decodes them (none on the shared avionics bus).
+set(SEDSNET_FEC_XOR ON CACHE BOOL "Packet FEC limited to one XOR repair per block" FORCE)
+set(SEDSNET_FEC OFF CACHE BOOL "" FORCE)
+set(SEDSNET_FEC_DECODE_XOR OFF CACHE BOOL "" FORCE)
 set(SEDSNET_ENABLE_CRYPTOGRAPHY OFF CACHE BOOL
     "Keep the current unencrypted embedded transport" FORCE)
 
