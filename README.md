@@ -89,6 +89,15 @@ since the previous report, and word 21 is the cumulative stale-drop count.
 Compare these with the GroundStation receive time: a fast RF departure with a
 late GS arrival places the delay in the modem or air link.
 
+## Radio turn grid, beacon and CAN egress
+
+With network time locked (error bound at most 4 ms) RF's 200 ms air turns
+sit on a network-time grid and RF sends a 6-byte turn beacon (UART command
+frame `A6 5B`, payload `"RB"`, version, turn index, flags, flight state)
+every turn. Repeated copies of one Abort or command reach CAN once per
+second, and CAN egress other than controls/ACKs is paced to 40 frames/s.
+See [docs/rfd900-air-budget.md](docs/rfd900-air-budget.md#turn-grid-on-network-time).
+
 ## Regenerating with STM32CubeMX
 
 Open the checked-in `.ioc` file and generate with the CMake toolchain. Keep user

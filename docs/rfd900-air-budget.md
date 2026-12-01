@@ -48,6 +48,78 @@ limiter does not affect. When the modem check reads S5 above the profile,
 the S5 correction would cut the pacing rate to about 5.5 kbit/s and delivery
 to about 0.4 KB/s. Turn shares are unchanged by this decision.
 
+## Turn grid on network time
+
+While SEDSnet network time is valid with an error bound of at most 4 ms
+(`seds_router_get_timesync_status`), RF's turns sit on a fixed grid: turn
+*k* begins where network time % 200 ms == 0, and RF starts UART writes only
+in phase 0–59 ms of a grid turn (the unchanged 60 ms share). A frame that
+arrives later in the turn waits for the next grid boundary, ACKs and Abort
+acks included; a DMA write is bounded to what is left of the share, so RF's
+UART stops by phase 60 and its air by about phase 115. GroundStation26 and
+the RRLS place their numbered gap slots on the same grid (GroundStation26
+`docs/backend/rfd-modem-check.md`), so they can write correctly through
+bursts they did not hear.
+
+The telemetry thread refreshes the grid every loop pass (about 1 ms):
+`radio_uart_set_turn_grid()` stores one word, `(network - local) ms % 200`
+plus a locked bit, which `radio.c` reads to find the grid phase. Network
+time already includes SEDSnet's learned oscillator rate, so this per-pass
+refresh corrects the STM32G4 HSI's ~1% drift every turn; local ticks only
+measure within a turn. A host model with a 1% fast clock keeps every turn
+start within 0.4 ms of the network boundary; sampled once, the turns walk
+off by about 2 ms per turn (`tests/test_radio_turn_grid.py`). Unlocked (no
+network time, or a larger error bound) RF keeps the traffic-triggered turns
+of before, and sends no beacon.
+
+### Beacon (wire item added with the grid)
+
+While locked RF queues one beacon per grid turn, in the first 40 ms of the
+turn, so every turn carries air even with an empty queue. It is a UART
+command frame (sync `A6 5B`, length 6) with this payload:
+
+| Byte | Value |
+| --- | --- |
+| 0, 1 | `0x52 0x42` ("RB") |
+| 2 | version, 1 |
+| 3 | grid turn index (network ms / 200) & 0xFF |
+| 4 | flags: bit 0 grid locked, bit 1 RF's cached flight state is Aborted |
+| 5 | RF's cached flight state (`flight_state_cache`), 0xFF when none |
+
+10 B on the UART, about 4 ms of air. It goes through the ordinary writer
+at priority 253 and only while the queue keeps its control reserve, so it
+never evicts queued work or delays an ACK beyond the same turn; it is not
+queued during the startup modem check. A station that predates the beacon
+logs it as a rejected command frame and otherwise ignores it.
+
+## Abort/command copies and CAN egress pacing
+
+The station repeats an Abort in its safety slot every turn and the RRLS in
+its own slot, all byte-identical copies of one SEDSnet packet. The router's
+recent-ID filter (`SEDSNET_MAX_RECENT_RX_IDS` = 16, unchanged) rolls over in
+well under a second of AV-bay traffic, after which a copy is routed to CAN
+again. RF's CAN side callback therefore drops a copy of an ABORT,
+FLIGHT_STATE, VALVE_COMMAND, FLIGHT_COMMAND or ACTUATOR_COMMAND packet whose
+type, length and trailing CRC32 already went to CAN within 1000 ms (an
+8-entry cache, 64 B). The first copy always goes, and a copy is remembered
+only once the CAN queue accepted it. The 1 s window is shorter than the
+station SDK's retry span (400 ms steps over 4.8 s), so if an end-to-end ACK
+was lost, a later re-send still reaches the FC and is answered. Ten radio
+copies of one Abort in a second become one CAN packet.
+`g_telemetry_can_duplicates_dropped` counts the copies dropped.
+BOARD_RECOVERY_REQUEST and other types are never filtered.
+
+`can_tx_queue.c` paces CAN egress with a token bucket of 40 CAN frames/s and
+a burst of 8 (`CAN_TX_PACE_FRAMES_PER_S`, 0 disables), below the ~50
+frames/s at which the AV-bay CAN path is modelled to drop (reports "Radio MAC
+scheduling options" and "Custom RF frontend mesh design"; the knee itself is
+still to be measured on the bench). Packets in the control band (arbitration
+ID below 0x80: ABORT, commands, ACKs and the heartbeat) are never held; they
+go ahead of paced traffic and still spend tokens, down to -8. Metadata and
+data wait in FIFO order and are not dropped by pacing; the existing 1 s
+queue expiry and admission limits still apply. `g_can_tx_paced` counts the
+pump passes that pacing held.
+
 ## Air-time limiter (profiles without turns)
 
 With `turn_period_ms = 0` RF paces its UART for the shared channel:
