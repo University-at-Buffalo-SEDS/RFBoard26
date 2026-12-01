@@ -17,7 +17,7 @@ endforeach()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG a2f9369188b76af0461cba7fe820d12412ed567c
+    GIT_TAG c5e4addeb0df653a82070d816d76b1743267c872
     GIT_SHALLOW FALSE
 )
 FetchContent_GetProperties(sedslaunchcore)
@@ -27,6 +27,62 @@ endif()
 include("${CMAKE_SOURCE_DIR}/cmake/launchcore_strict_api.cmake")
 launchcore_require_strict_api("${sedslaunchcore_SOURCE_DIR}")
 include("${sedslaunchcore_SOURCE_DIR}/cmake/launchcore_stm32.cmake")
+include("${sedslaunchcore_SOURCE_DIR}/cmake/launchcore_crypto.cmake")
+
+# LaunchCore 3.0 security model (docs/security_model.md in LaunchCore).
+#   ON  (flight): the bootloader verifies an Ed25519 signature on every image it
+#       installs or boots and trusts only LAUNCHCORE_SIGNING_PUBLIC_KEYS (the
+#       team key, keys/seds-signing.pub). build.py signs the packaged image.
+#   OFF (bench): the bootloader checks no signatures and runs signed (flight)
+#       and unsigned images alike; images are packaged with --no-sign.
+# Bootloader and application must agree, so this is one switch for both.
+option(LAUNCHCORE_SIGNING "Signing bootloader (OFF: no-sign bench bootloader)" ON)
+set(LAUNCHCORE_SIGNING_PUBLIC_KEYS "${CMAKE_SOURCE_DIR}/keys/seds-signing.pub" CACHE STRING
+    "Public keys (.pub, newest first) the signing bootloader trusts; the team key unless a test overrides it")
+set(LAUNCHCORE_ED25519_BACKEND "monocypher" CACHE STRING
+    "Ed25519 verifier of the signing bootloader: monocypher (fast) or compact (small, ~0.6 s per check)")
+set_property(CACHE LAUNCHCORE_ED25519_BACKEND PROPERTY STRINGS monocypher compact)
+option(LAUNCHCORE_SIGNING_TEST_KEY
+    "Simulator builds: trust a throwaway key created in the build tree instead of the team key" OFF)
+if(LAUNCHCORE_SIGNING)
+    set(_launchcore_signing_value 1)
+    set(_launchcore_trusted_keys ${LAUNCHCORE_SIGNING_PUBLIC_KEYS})
+    if(LAUNCHCORE_SIGNING_TEST_KEY)
+        if(NOT SEDS_FIRMWARE_SIM_TEST)
+            message(FATAL_ERROR "LAUNCHCORE_SIGNING_TEST_KEY is for simulator builds only "
+                                "(SEDS_FIRMWARE_SIM_TEST=ON)")
+        endif()
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/launchcore_signing.py"
+                    make-test-key --launchcore "${sedslaunchcore_SOURCE_DIR}"
+                    --build-dir "${CMAKE_BINARY_DIR}"
+            OUTPUT_VARIABLE _launchcore_test_pub
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE _launchcore_test_key_result)
+        if(NOT _launchcore_test_key_result EQUAL 0)
+            message(FATAL_ERROR "Could not create the simulator test signing key")
+        endif()
+        set(_launchcore_trusted_keys "${_launchcore_test_pub}")
+    endif()
+    foreach(_launchcore_key IN LISTS _launchcore_trusted_keys)
+        if(NOT _launchcore_key STREQUAL "${CMAKE_SOURCE_DIR}/keys/seds-signing.pub")
+            message(STATUS "LaunchCore: the bootloader trusts ${_launchcore_key}, NOT the team key "
+                           "keys/seds-signing.pub (test/simulator build; never flash it on a vehicle)")
+        endif()
+    endforeach()
+else()
+    set(_launchcore_signing_value 0)
+    launchcore_report_no_sign("${CMAKE_PROJECT_NAME}Bootloader")
+endif()
+
+# Hashing hardware (LaunchCore migration step 7): the G4 CRC unit computes the
+# image CRC-32 in the bootloader and the application. The G4 has no HASH
+# peripheral, so SHA-256 stays in software.
+launchcore_select_crc32_backend(OUT _launchcore_crc32_backend
+    FAMILY STM32G4
+    INCLUDE_DIRS "${LAUNCHCORE_CMSIS_DEVICE_DIR}" "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include"
+    DEFINITIONS ${LAUNCHCORE_DEVICE_DEFINE}
+    SOURCE_VAR _launchcore_crc32_source)
 
 set(_launchcore_bsp_config "${CMAKE_SOURCE_DIR}/Bootloader/board_config.h")
 _launchcore_read_layout_define(
@@ -43,12 +99,21 @@ _launchcore_read_layout_define(
     "${_launchcore_bsp_config}" BOARD_VECTOR_TABLE _launchcore_vector_table)
 math(EXPR _launchcore_firmware_capacity
     "${_launchcore_slot_size} - (${_launchcore_vector_table} - ${_launchcore_slot_base})")
+# The CMake addresses, VECT_TAB_OFFSET and the application linker script must
+# describe the slot in Bootloader/board_config.h.
+math(EXPR _launchcore_cmake_slot "${LAUNCHCORE_APP_SLOT_BASE}")
+math(EXPR _launchcore_cmake_vector "${LAUNCHCORE_APP_VECTOR_TABLE}")
+if(NOT _launchcore_cmake_slot EQUAL _launchcore_slot_base OR
+   NOT _launchcore_cmake_vector EQUAL _launchcore_vector_table)
+    message(FATAL_ERROR "LAUNCHCORE_APP_SLOT_BASE/LAUNCHCORE_APP_VECTOR_TABLE disagree with "
+                        "Bootloader/board_config.h")
+endif()
 
 if(DEFINED LAUNCHCORE_DELTA_SIZE)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         "$<$<BOOL:${ENABLE_TELEMETRY}>:${CMAKE_SOURCE_DIR}/Core/Src/ota_stream.c>"
         "${CMAKE_SOURCE_DIR}/Core/Src/launchcore_delta_format.c"
-        "${sedslaunchcore_SOURCE_DIR}/bootloader/src/crc32.c"
+        "${_launchcore_crc32_source}"
         "${sedslaunchcore_SOURCE_DIR}/bootloader/src/metadata.c"
         "${sedslaunchcore_SOURCE_DIR}/bootloader/src/persist.c"
         "${sedslaunchcore_SOURCE_DIR}/update_lib/src/delta_update.c"
@@ -60,6 +125,8 @@ if(DEFINED LAUNCHCORE_DELTA_SIZE)
         "${CMAKE_SOURCE_DIR}/Bootloader"
         "${sedslaunchcore_SOURCE_DIR}/bootloader/include"
         "${sedslaunchcore_SOURCE_DIR}/update_lib/include")
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        LAUNCHCORE_SIGNING=${_launchcore_signing_value})
 endif()
 
 set(_launchcore_core_sources
@@ -68,13 +135,14 @@ set(_launchcore_core_sources
     bootloader_update.c
     bundle.c
     delta.c
-    crc32.c
     image_validate.c
     metadata.c
     persist.c
     recovery.c
     recovery_install.c
     sha256.c
+    signing_auth.c
+    signing_policy.c
 )
 list(TRANSFORM _launchcore_core_sources
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
@@ -82,6 +150,7 @@ list(TRANSFORM _launchcore_core_sources
 set(LAUNCHCORE_BOOTLOADER_TARGET "${CMAKE_PROJECT_NAME}Bootloader")
 add_executable(${LAUNCHCORE_BOOTLOADER_TARGET}
     ${_launchcore_core_sources}
+    "${_launchcore_crc32_source}"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/main.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_jump.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
@@ -103,11 +172,21 @@ target_compile_definitions(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE
     USE_HAL_DRIVER
     ${LAUNCHCORE_DEVICE_DEFINE}
 )
+if(LAUNCHCORE_SIGNING)
+    launchcore_enable_signing(TARGET ${LAUNCHCORE_BOOTLOADER_TARGET}
+        KEYS ${_launchcore_trusted_keys}
+        BACKEND ${LAUNCHCORE_ED25519_BACKEND})
+else()
+    target_compile_definitions(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE LAUNCHCORE_SIGNING=0)
+endif()
 target_link_options(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE
     -T "${CMAKE_SOURCE_DIR}/Bootloader/linker_bootloader.ld"
     -Wl,-Map=${LAUNCHCORE_BOOTLOADER_TARGET}.map
     -Wl,--gc-sections
     -Wl,--print-memory-usage
+    # Keep the signing-mode marker ("LAUNCHCORE-SIGNING-ED25519" or
+    # "LAUNCHCORE-NO-SIGN-BENCH-BUILD") so `strings` on the binary tells them apart.
+    -Wl,--undefined=launchcore_signing_marker
 )
 target_link_libraries(${LAUNCHCORE_BOOTLOADER_TARGET} m)
 
@@ -117,22 +196,35 @@ set(_app_bin "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin")
 set(_app_image "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.launchcore.img")
 set(_bootloader_bin "${CMAKE_CURRENT_BINARY_DIR}/${LAUNCHCORE_BOOTLOADER_TARGET}.bin")
 set(_factory_image "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.factory.bin")
+# Signing builds package the image unsigned ("not yet signed"); build.py signs
+# it with the key tools and rebuilds factory-image, which then picks up the
+# signed image. No-sign builds label the image as unsigned on purpose.
+if(LAUNCHCORE_SIGNING)
+    set(_launchcore_image_sign_args)
+else()
+    set(_launchcore_image_sign_args --no-sign)
+endif()
 
 add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${CMAKE_PROJECT_NAME}> "${_app_bin}"
     COMMAND "${Python3_EXECUTABLE}" "${sedslaunchcore_SOURCE_DIR}/tools/mkimage.py"
             --input "${_app_bin}"
             --output "${_app_image}"
+            --elf $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
             --slot-base "${LAUNCHCORE_APP_SLOT_BASE}"
             --vector-table "${LAUNCHCORE_APP_VECTOR_TABLE}"
             --header-size 0x200
+            --check-vectors error
             --version "${LAUNCHCORE_APP_VERSION}"
             --xip
+            ${_launchcore_image_sign_args}
+    BYPRODUCTS "${_app_bin}" "${_app_image}"
     VERBATIM
 )
 add_custom_command(TARGET ${LAUNCHCORE_BOOTLOADER_TARGET} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${LAUNCHCORE_BOOTLOADER_TARGET}>
             "${_bootloader_bin}"
+    BYPRODUCTS "${_bootloader_bin}"
     VERBATIM
 )
 add_custom_command(
@@ -145,6 +237,7 @@ add_custom_command(
             --metadata-base "${LAUNCHCORE_METADATA0_BASE}"
             --output "${_factory_image}"
     DEPENDS ${CMAKE_PROJECT_NAME} ${LAUNCHCORE_BOOTLOADER_TARGET}
+            "${_app_image}" "${_bootloader_bin}"
     VERBATIM
 )
 add_custom_target(factory-image ALL DEPENDS "${_factory_image}")
