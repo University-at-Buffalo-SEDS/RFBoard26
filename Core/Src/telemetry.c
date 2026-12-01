@@ -16,6 +16,7 @@ extern int telemetry_router_leave(void);
 #include "telemetry_rate.h"
 #include "av_bay_underglow.h"
 #include "timesync_step_policy.h"
+#include "radio_turn_grid.h"
 #include "flight_state_cache.h"
 #include "board_recovery_transport.h"
 #include "board_recovery_floor.h"
@@ -468,6 +469,15 @@ static uint64_t node_now_since_ms(void *user) {
   return now - s.start_time;
 }
 
+/* Copies of one radio Abort/command reach CAN once per window. */
+volatile uint32_t g_telemetry_can_duplicates_dropped RF_HEALTH_PROBE = 0U;
+static radio_can_dedupe_t g_can_dedupe;
+static uint8_t telemetry_can_dedupe_type(uint32_t ty) {
+  return ty == (uint32_t)SEDS_DT_ABORT || ty == (uint32_t)SEDS_DT_FLIGHT_STATE ||
+      ty == (uint32_t)SEDS_DT_VALVE_COMMAND || ty == (uint32_t)SEDS_DT_FLIGHT_COMMAND ||
+      ty == (uint32_t)SEDS_DT_ACTUATOR_COMMAND;
+}
+
 static SedsResult tx_send_with_priority(const uint8_t *bytes, size_t len,
                                         uint8_t priority, void *user) {
   (void)user;
@@ -477,7 +487,17 @@ static SedsResult tx_send_with_priority(const uint8_t *bytes, size_t len,
   }
   sim_probe_observe_can_tx(bytes, len);
 
-  return telemetry_send_can_packet(bytes, len, priority);
+  const uint32_t ty = sim_probe_packed_data_type(bytes, len);
+  const uint32_t key = len <= 0xFFFFU && telemetry_can_dedupe_type(ty)
+      ? radio_can_dedupe_key(ty, bytes, (uint16_t)len) : 0U;
+  const uint32_t now = HAL_GetTick();
+  if (radio_can_dedupe_seen(&g_can_dedupe, key, now)) {
+    ++g_telemetry_can_duplicates_dropped;
+    return SEDS_OK;
+  }
+  const SedsResult result = telemetry_send_can_packet(bytes, len, priority);
+  if (result == SEDS_OK) radio_can_dedupe_note(&g_can_dedupe, key, now);
+  return result;
 }
 
 /* Driver queue check: a relayed reliable copy every owner already ACKed. */
@@ -735,6 +755,27 @@ static void telemetry_expire_gps_time_locked(void) {
 }
 #endif
 
+#if RADIO_TURN_PERIOD_MS > 0 && !RFBOARD_LORA_SCHEDULER
+/* Air turns on network time: refresh the radio's grid phase every pass and
+ * queue one beacon per grid turn while locked. */
+static void telemetry_service_turn_grid_locked(SedsRouter *router) {
+  static uint32_t beacon_turn = UINT32_MAX;
+  uint64_t net_ms = 0ULL;
+  SedsTimeSyncStatus ts;
+  const uint8_t have_time = seds_router_get_network_time_ms(router, &net_ms) == SEDS_OK;
+  const uint8_t have_status = seds_router_get_timesync_status(router, &ts) == SEDS_OK;
+  const uint8_t locked = radio_turn_grid_locked(have_time, have_status,
+                                                have_status ? ts.error_bound_us : UINT32_MAX);
+  radio_uart_set_turn_grid(locked, (uint32_t)(net_ms % RADIO_TURN_PERIOD_MS));
+  if (!locked || !radio_turn_beacon_due(net_ms, RADIO_TURN_PERIOD_MS, beacon_turn)) return;
+  uint8_t beacon[RADIO_TURN_BEACON_LEN];
+  radio_turn_beacon_build(beacon, net_ms, RADIO_TURN_PERIOD_MS, flight_state_cache_has_value(),
+                          flight_state_cache_value());
+  if (radio_uart_queue_command_frame(beacon, RADIO_TURN_BEACON_LEN) == HAL_OK)
+    beacon_turn = (uint32_t)(net_ms / RADIO_TURN_PERIOD_MS);
+}
+#endif
+
 static SedsResult telemetry_poll_timesync_locked(void) {
 #ifndef TELEMETRY_ENABLED
   return SEDS_OK;
@@ -798,6 +839,9 @@ static SedsResult telemetry_poll_timesync_locked(void) {
   if (did_queue) {
     g_telemetry_timesync_queued++;
   }
+#if RADIO_TURN_PERIOD_MS > 0 && !RFBOARD_LORA_SCHEDULER
+  telemetry_service_turn_grid_locked(g_router.r);
+#endif
   telemetry_update_network_health(g_router.r);
   return result;
 #endif

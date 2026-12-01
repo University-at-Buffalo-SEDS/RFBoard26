@@ -410,11 +410,36 @@ static volatile uint32_t g_tx_turn_started_ms;
 static volatile uint8_t g_tx_turn_open;
 static volatile uint8_t g_tx_turn_writing, g_tx_turn_has_end;
 static volatile uint32_t g_tx_turn_last_end_ms;
-/* A frame starts on the UART: it opens a turn unless one is open. */
+/* Turn grid on SEDSnet network time (GroundStation26 docs/backend/
+ * rfd-modem-check.md "Turn grid and slots"): turn k starts where network
+ * time % period == 0, so ground stations place their gap slots through
+ * missed bursts. One word, written by the telemetry thread every loop pass
+ * and read here: bit 31 locked, bits 0..15 (network - local ms) % period.
+ * Network time already carries SEDSnet's learned rate, so the per-pass
+ * refresh corrects the HSI's ~1% drift every turn; local ms only measure
+ * within a turn. 0 (unlocked): traffic-triggered turns as before. */
+#define RADIO_TURN_GRID_LOCKED 0x80000000UL
+static volatile uint32_t g_tx_turn_grid;
+static void __attribute__((unused)) radio_uart_turn_grid_note(uint32_t now, uint8_t locked,
+                                                         uint32_t net_phase)
+{
+  g_tx_turn_grid = locked ? (RADIO_TURN_GRID_LOCKED |
+      ((net_phase % RADIO_TURN_PERIOD_MS) + RADIO_TURN_PERIOD_MS - now % RADIO_TURN_PERIOD_MS) %
+          RADIO_TURN_PERIOD_MS) : 0U;
+}
+/* ms since the current grid turn began; 0 while unlocked. */
+static uint32_t radio_uart_turn_grid_phase(uint32_t now)
+{
+  const uint32_t grid = g_tx_turn_grid;
+  if (!(grid & RADIO_TURN_GRID_LOCKED)) return 0U;
+  return (now % RADIO_TURN_PERIOD_MS + (grid & 0xFFFFU)) % RADIO_TURN_PERIOD_MS;
+}
+/* A frame starts on the UART: it opens a turn unless one is open (on the
+ * grid, the turn began at its boundary). */
 static void radio_uart_turn_note_start(uint32_t now)
 {
   if (!g_tx_turn_open) {
-    g_tx_turn_started_ms = now;
+    g_tx_turn_started_ms = now - radio_uart_turn_grid_phase(now);
     g_tx_turn_open = 1U;
     g_tx_turn_has_end = 0U;
   }
@@ -433,30 +458,33 @@ static void __attribute__((unused)) radio_uart_turn_note_end(uint32_t now)
  * until the turn's period has passed. */
 static uint32_t radio_uart_turn_remaining_for(uint32_t now, uint8_t critical)
 {
-  if (!g_tx_turn_open) return 0U;
-  const uint32_t elapsed = now - g_tx_turn_started_ms;
-  if (elapsed < RADIO_TURN_BURST_MS) {
-    if (!critical && g_tx_turn_has_end && !g_tx_turn_writing &&
-        (uint32_t)(now - g_tx_turn_last_end_ms) >= RADIO_TURN_IDLE_CLOSE_MS)
-      return RADIO_TURN_PERIOD_MS - elapsed;
-    return 0U;
+  if (g_tx_turn_open) {
+    const uint32_t elapsed = now - g_tx_turn_started_ms;
+    if (elapsed < RADIO_TURN_BURST_MS) {
+      if (!critical && g_tx_turn_has_end && !g_tx_turn_writing &&
+          (uint32_t)(now - g_tx_turn_last_end_ms) >= RADIO_TURN_IDLE_CLOSE_MS)
+        return RADIO_TURN_PERIOD_MS - elapsed;
+      return 0U;
+    }
+    if (elapsed < RADIO_TURN_PERIOD_MS) return RADIO_TURN_PERIOD_MS - elapsed;
+    g_tx_turn_open = 0U;
   }
-  if (elapsed < RADIO_TURN_PERIOD_MS) return RADIO_TURN_PERIOD_MS - elapsed;
-  g_tx_turn_open = 0U;
-  return 0U;
+  /* On the grid a turn opens only inside RF's share of a grid turn. */
+  const uint32_t phase = radio_uart_turn_grid_phase(now);
+  return phase < RADIO_TURN_BURST_MS ? 0U : RADIO_TURN_PERIOD_MS - phase;
 }
 static uint32_t radio_uart_turn_remaining_ms(uint32_t now)
 {
   return radio_uart_turn_remaining_for(now, 1U);
 }
 /* UART bytes that still fit in the open turn's burst (a whole burst when no
- * turn is open: the next frame opens one). One DMA write must not run past
- * RF's turn share into the station's gap. */
+ * turn is open: the next frame opens one; on the grid, what is left of the
+ * grid turn's share). One DMA write must not run past RF's turn share into
+ * the station's gap. */
 static uint32_t radio_uart_turn_bytes_left(uint32_t now)
 {
-  const uint32_t burst_bytes = (uint32_t)RADIO_TURN_BURST_MS * RADIO_BAUD_RATE / 10000U;
-  if (!g_tx_turn_open) return burst_bytes;
-  const uint32_t elapsed = now - g_tx_turn_started_ms;
+  const uint32_t elapsed = g_tx_turn_open ? now - g_tx_turn_started_ms
+                                          : radio_uart_turn_grid_phase(now);
   if (elapsed >= RADIO_TURN_BURST_MS) return 0U;
   return (uint32_t)(RADIO_TURN_BURST_MS - elapsed) * RADIO_BAUD_RATE / 10000U;
 }
@@ -1956,6 +1984,33 @@ HAL_StatusTypeDef radio_uart_send_plaintext(const uint8_t *bytes, size_t len) {
   }
   return radio_uart_enqueue_frame(bytes, (uint16_t)len, -1);
 }
+
+#if RADIO_TURN_PERIOD_MS > 0 && !RFBOARD_LORA_SCHEDULER
+void radio_uart_set_turn_grid(uint8_t locked, uint32_t net_phase_ms)
+{
+  radio_uart_turn_grid_note(radio_now_ms(), locked, net_phase_ms);
+}
+
+/* Queues one small UART command frame through the ordinary writer, only
+ * while the queue keeps its control reserve: it never evicts queued work. */
+HAL_StatusTypeDef radio_uart_queue_command_frame(const uint8_t *bytes, uint8_t len)
+{
+  uint8_t framed[RADIO_UART_FRAME_HEADER_SIZE + 8U];
+  if (!g_huart || !bytes || len == 0U || len > 8U) return HAL_ERROR;
+  if (RFBOARD_RADIO_LISTEN_ONLY || g_radio_modem_hold || !radio_uart_tx_ready()) return HAL_BUSY;
+  if (radio_uart_lock_tx_queue() != HAL_OK) return HAL_ERROR;
+  const uint8_t room = radio_uart_owned_frame_count() + RADIO_UART_TX_CONTROL_RESERVE_SLOTS <
+      RADIO_UART_TX_QUEUE_SLOTS && g_tx_queue_bytes_used + sizeof(framed) +
+      RADIO_UART_TX_CONTROL_RESERVE_BYTES <= RADIO_UART_TX_QUEUE_BYTE_CAPACITY;
+  radio_uart_unlock_tx_queue();
+  if (!room) return HAL_BUSY;
+  framed[0] = RADIO_UART_COMMAND_SYNC_0; framed[1] = RADIO_UART_COMMAND_SYNC_1;
+  framed[2] = len; framed[3] = 0U;
+  memcpy(framed + RADIO_UART_FRAME_HEADER_SIZE, bytes, len);
+  return radio_uart_enqueue_frame(framed, (uint16_t)(RADIO_UART_FRAME_HEADER_SIZE + len),
+                                  RADIO_UART_PRIORITY_USER_MAX);
+}
+#endif
 
 HAL_StatusTypeDef radio_uart_send_command_frame(const uint8_t *bytes, size_t len) {
   uint8_t framed[RADIO_UART_FRAME_BUF_SIZE];

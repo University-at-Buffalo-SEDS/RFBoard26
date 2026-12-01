@@ -103,6 +103,11 @@ HAL_StatusTypeDef radio_uart_subscribe_rx(radio_rx_cb_t cb, void *user);
 void radio_uart_process_rx(void);
 /* 1 once the radio side carries SEDSnet compact bundles (telemetry init). */
 void radio_uart_set_compact_bundle(uint8_t active);
+/* Air turns on the network-time grid (thread context, every loop pass):
+ * locked, and network time % turn period now. Unlocked: traffic turns. */
+void radio_uart_set_turn_grid(uint8_t locked, uint32_t net_phase_ms);
+/* One small command frame (<= 8 B payload), never evicting queued work. */
+HAL_StatusTypeDef radio_uart_queue_command_frame(const uint8_t *bytes, uint8_t len);
 /* Startup modem check: hold frame TX/RX so the check owns the modem UART.
  * Returns 0 if a TX DMA is in flight. Read/write return < 0 unless held. */
 uint8_t radio_uart_set_modem_hold(uint8_t on);
