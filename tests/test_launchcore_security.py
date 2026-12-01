@@ -130,7 +130,7 @@ class SigningPlan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Bootloader").mkdir()
-            (root / "Bootloader/board_config.h").write_text("#define TEST_SLOT_A_BASE 0x08008000u\n")
+            (root / "Bootloader/board_config.h").write_text("#define TEST_SLOT_A_BASE 0x08006000u\n")
             fields = dict(repo_root=root, build_type="Release", telemetry=True,
                           generator="Ninja", toolchain_file=root / "toolchain.cmake",
                           build_subdir="Release", project_name="TestBoard", artifact=None)
@@ -224,10 +224,12 @@ class FlashLayout(unittest.TestCase):
         self.assertEqual(self.slot_base, self.flash_base + self.boot_size)
 
     def test_signing_bootloader_region(self):
-        # STM32G4/U5 boards: 32 KiB for the Monocypher signing bootloader. The
-        # FlightComputer (H523) keeps 16 KiB with the compact verifier.
-        mcu = json.loads((ROOT / "sim/board.json").read_text(encoding="utf-8"))["mcu"]
-        self.assertEqual(self.boot_size, (16 if mcu == "stm32h523" else 32) * 1024)
+        # STM32G4/U5 boards: 32 KiB for the Monocypher signing bootloader;
+        # RFBoard26 uses 24 KiB (the bootloader is ~20 KB) to keep application
+        # flash. The FlightComputer (H523) keeps 16 KiB with the compact verifier.
+        board = json.loads((ROOT / "sim/board.json").read_text(encoding="utf-8"))
+        expected_kib = 16 if board["mcu"] == "stm32h523" else 24 if board["name"] == "RFBoard26" else 32
+        self.assertEqual(self.boot_size, expected_kib * 1024)
 
     def test_linker_scripts_cmake_and_simulator_agree(self):
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")

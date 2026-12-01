@@ -65,23 +65,23 @@ repository).
 
 | Region | LaunchCore 2.x | LaunchCore 3.0 |
 | --- | --- | --- |
-| Bootloader | `0x08000000, 16 KiB` | `0x08000000, 32 KiB` |
-| Slot A (header 0x200) | `0x08004000, 464 KiB` | `0x08008000, 448 KiB` |
-| Vector table | `0x08004200` | `0x08008200` |
+| Bootloader | `0x08000000, 16 KiB` | `0x08000000, 24 KiB` |
+| Slot A (header 0x200) | `0x08004000, 464 KiB` | `0x08006000, 456 KiB` |
+| Vector table | `0x08004200` | `0x08006200` |
 | Delta | `0x08078000, 24 KiB` | `unchanged` |
 | Metadata 0/1 | `0x0807E000 / 0x0807E800` | `unchanged` |
 | Persistent store | `0x0807F000, 4 KiB` | `unchanged` |
 
-Only the bootloader region and slot A changed; the delta region, metadata and persistent store kept their addresses. `Bootloader/board_config.h` is the source; the linker scripts, `VECT_TAB_OFFSET`, the CMake addresses, `sim/board.json` and `build.py` (which reads `board_config.h`) follow it, and `tests/test_launchcore_security.py` checks that they agree. The simulator layout gives the factory boot 1000 ms of virtual time (`factory_boot_ms`): verify-at-boot of a full slot does not fit the G4 default of 200 ms.
+The region is 24 KiB, not the 32 KiB the other G4 boards use, to leave application flash for SEDSnet 9.0 link learning and radio FEC; the signing bootloader (20,240 B) fits with 4,336 B spare. 24 KiB is 12 of the STM32G491's 2 KiB pages (single bank), so it stays page-aligned for erase and for a WRP area (page granularity). Only the bootloader region and slot A changed; the delta region, metadata and persistent store kept their addresses. `Bootloader/board_config.h` is the source; the linker scripts, `VECT_TAB_OFFSET`, the CMake addresses, `sim/board.json` and `build.py` (which reads `board_config.h`) follow it, and `tests/test_launchcore_security.py` checks that they agree. The simulator layout gives the factory boot 1000 ms of virtual time (`factory_boot_ms`): verify-at-boot of a full slot does not fit the G4 default of 200 ms.
 
 ## Sizes (Release)
 
 | | Before (LaunchCore 2.x, `a2f9369`) | After (3.0) |
 | --- | --- | --- |
-| Bootloader | 8,864 B of 16,384 (54.1 %) | 20,240 B of 32,768 (61.8 %) |
-| Application | 451,692 B of 474,624 (22,932 B free) | 451,708 B of 458,240 (6,532 B free, 98.6 %) |
+| Bootloader | 8,864 B of 16,384 (54.1 %) | 20,240 B of 24,576 (82.4 %, 4,336 B spare) |
+| Application | 451,692 B of 474,624 (22,932 B free) | 449,872 B of 466,432 (16,560 B free, 96.4 %) |
 
-The application keeps LaunchCore's software CRC-32 and is within a few bytes of its 2.x size. An application built with the CRC-unit backend (`crc32_stm32.c`, about +0.6 KB) failed the full-bay network simulation on Valve: the backend masks interrupts while it borrows the CRC unit that `Core/Src/board_crc32.c` uses for SEDSnet frames, and Valve then dropped CAN TX frames (14 rejections) and ThreadX's check of its data-acquisition thread stack failed in 4 of 5 runs. With the software CRC-32 in the application there were no rejections and that check failed in 1 of 8 runs (0 of 2 for the 2.x firmware); the remaining failure is a write into that stack array (the watermark stays at 2.9 KB free) and is an open item for the Valve firmware. The application only checks metadata and persistent records, so the software CRC costs nothing measurable; the bootloader, which checks the whole image on every boot, uses the CRC unit. **The margin is thin:** 6.4 KiB remain in slot A. If the application needs more room: shrink the bootloader region to 24 KiB (the signing bootloader is 20.2 KB; +8 KiB for slot A, 14.7 KB free), or shrink the 24 KiB delta region (larger OTAs fall back to wired recovery).
+The application keeps LaunchCore's software CRC-32 and is within a few bytes of its 2.x size. An application built with the CRC-unit backend (`crc32_stm32.c`, about +0.6 KB) failed the full-bay network simulation on Valve: the backend masks interrupts while it borrows the CRC unit that `Core/Src/board_crc32.c` uses for SEDSnet frames, and Valve then dropped CAN TX frames (14 rejections) and ThreadX's check of its data-acquisition thread stack failed in 4 of 5 runs. With the software CRC-32 in the application there were no rejections and that check failed in 1 of 8 runs (0 of 2 for the 2.x firmware); the remaining failure is a write into that stack array (the watermark stays at 2.9 KB free) and is an open item for the Valve firmware. The application only checks metadata and persistent records, so the software CRC costs nothing measurable; the bootloader, which checks the whole image on every boot, uses the CRC unit. With the 32 KiB bootloader region the same application left 8,368 B free in slot A; the 24 KiB region adds 8 KiB for SEDSnet 9.0 link learning and radio FEC. If the application needs more room, shrink the 24 KiB delta region (larger OTAs fall back to wired recovery). A future LaunchCore bootloader larger than 24 KiB would need another wired re-layout, or `BACKEND compact` for the verifier.
 
 ## Provisioning
 
@@ -89,10 +89,10 @@ This board's bootloader has no recovery link (LCRP), so it keeps no provisioning
 
 ## Hardware checks before flight (HITL)
 
-- [ ] Wired factory flash of the new layout (`./build.py flash --release --method stm32prog-cli`, factory image, persistent store erased): the bootloader region grew to 32 KiB and slot A moved to `0x08008000`, so a board running a 2.x image cannot be moved by OTA or an app-only flash.
+- [ ] Wired factory flash of the new layout (`./build.py flash --release --method stm32prog-cli`, factory image, persistent store erased): the bootloader region grew to 24 KiB and slot A moved to `0x08006000`, so a board running a 2.x image (or a bench board flashed with the interim 32 KiB layout, slot A at `0x08008000`) cannot be moved by OTA or an app-only flash.
 - [ ] `strings` on the flashed bootloader binary shows `LAUNCHCORE-SIGNING-ED25519`.
 - [ ] Signed boot: the team-key-signed factory image boots, the application confirms, ThreadX and CAN come up; boot is about 0.1-0.25 s slower (verify-at-boot of the whole image: CRC unit, software SHA-256, Monocypher).
-- [ ] Unsigned image refused: an app-only flash of a `--no-sign` (or test-key) image at `0x08008000` does not run; the board stays in the bootloader. Re-flash the signed image afterwards.
+- [ ] Unsigned image refused: an app-only flash of a `--no-sign` (or test-key) image at `0x08006000` does not run; the board stays in the bootloader. Re-flash the signed image afterwards.
 - [ ] OTA: a delta `.seds` built from two signed images installs over the network and the new image boots and confirms.
 - [ ] Rollback: an OTA image that never confirms is rejected after the boot attempts and the previous signed image runs again.
 - [ ] Watchdog: with the IWDG option bytes in software mode the bootloader's verify time cannot trip the watchdog; confirm the option bytes (IWDG_SW) on one board.

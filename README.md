@@ -21,7 +21,7 @@ persistent-data and delta-update regions.
 The bootloader is a LaunchCore 3.0 signing bootloader: it runs only images
 signed with the team key (`keys/seds-signing.pub`), so `./build.py build`
 signs the image and asks for the key passphrase; `--no-sign` builds a bench
-bootloader instead. The 32 KiB bootloader region moved slot A to `0x08008000`:
+bootloader instead. The 24 KiB bootloader region moved slot A to `0x08006000`:
 boards on the old layout need one wired factory flash. See
 [docs/launchcore-security.md](docs/launchcore-security.md).
 
