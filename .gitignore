@@ -13,3 +13,6 @@ venv/
 # Generated artifacts from the vendored CRC library
 third_party/embedded-crc32fast/target/
 third_party/embedded-crc32fast/Cargo.lock
+
+# LaunchCore host-tool venv (cmake/launchcore_signing.py)
+.venv/
