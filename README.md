@@ -13,10 +13,17 @@ in `Core/Inc/telemetry_rate.h` (default: 1 Hz). Set a whole-number rate from
 1 to 1000 Hz and rebuild/reflash the board. Actual throughput is limited by
 sensor acquisition and link capacity; this is not a network variable.
 
-CMake fetches rolling SEDSNet `main` and SEDS LaunchCore v1.0.0. Neither dependency is
+CMake fetches rolling SEDSNet `main` and SEDS LaunchCore 3.0 (pinned commit). Neither dependency is
 a submodule. LaunchCore generates the linker scripts from
 `Bootloader/board_config.h`, packages Slot A firmware, and reserves its approved
 persistent-data and delta-update regions.
+
+The bootloader is a LaunchCore 3.0 signing bootloader: it runs only images
+signed with the team key (`keys/seds-signing.pub`), so `./build.py build`
+signs the image and asks for the key passphrase; `--no-sign` builds a bench
+bootloader instead. The 32 KiB bootloader region moved slot A to `0x08008000`:
+boards on the old layout need one wired factory flash. See
+[docs/launchcore-security.md](docs/launchcore-security.md).
 
 ## Build and flash
 
