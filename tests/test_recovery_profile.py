@@ -89,6 +89,7 @@ static struct {void *r;} g_router={(void*)1};
 static int g_radio_side_id=0;
 static uint8_t radio_uart_current_rx_is_command_frame(void) {return command_frame;}
 static void sim_probe_observe_packed(const uint8_t *p,size_t n) {(void)p;(void)n;++observed;}
+static uint8_t telemetry_radio_copy_dropped(const uint8_t *p,size_t n) {(void)p;(void)n;return 0U;}
 static int init_telemetry_router(void) {++initialized;return SEDS_OK;}
 static int seds_router_receive_packed_from_side(void *r,uint32_t s,const uint8_t *p,size_t n) {
   (void)r;(void)s;(void)p;(void)n;++routed;return 0;

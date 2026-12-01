@@ -583,6 +583,19 @@ static uint8_t telemetry_radio_copy_type(uint32_t ty) {
       ty == (uint32_t)SEDS_DT_VALVE_COMMAND || ty == (uint32_t)SEDS_DT_FLIGHT_COMMAND ||
       ty == (uint32_t)SEDS_DT_ACTUATOR_COMMAND;
 }
+/* 1: a copy already routed within the window (drop it); records first copies. */
+static uint8_t telemetry_radio_copy_dropped(const uint8_t *data, size_t len) {
+  const uint32_t ty = sim_probe_packed_data_type(data, len);
+  const uint32_t key = len <= 0xFFFFU && telemetry_radio_copy_type(ty)
+      ? radio_can_dedupe_key(ty, data, (uint16_t)len) : 0U;
+  const uint32_t now = HAL_GetTick();
+  if (radio_can_dedupe_seen(&g_radio_copies, key, now)) {
+    ++g_telemetry_radio_copies_dropped;
+    return 1U;
+  }
+  radio_can_dedupe_note(&g_radio_copies, key, now);
+  return 0U;
+}
 #endif
 
 static void telemetry_radio_rx_locked(const uint8_t *data, size_t len, void *user) {
@@ -613,17 +626,9 @@ static void telemetry_radio_rx_locked(const uint8_t *data, size_t len, void *use
   printf("\r\n");
 #endif
 
-  {
-    const uint32_t ty = sim_probe_packed_data_type(data, len);
-    const uint32_t key = len <= 0xFFFFU && telemetry_radio_copy_type(ty)
-        ? radio_can_dedupe_key(ty, data, (uint16_t)len) : 0U;
-    const uint32_t now = HAL_GetTick();
-    if (radio_can_dedupe_seen(&g_radio_copies, key, now)) {
-      ++g_telemetry_radio_copies_dropped;
-      g_radio_link_seen = 1U;
-      return;
-    }
-    radio_can_dedupe_note(&g_radio_copies, key, now);
+  if (telemetry_radio_copy_dropped(data, len)) {
+    g_radio_link_seen = 1U;
+    return;
   }
   if (g_radio_side_id >= 0) {
     /* Stamped with the UART RX event that completed the frame. */

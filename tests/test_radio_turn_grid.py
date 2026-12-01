@@ -240,10 +240,12 @@ int main(void) {
     def test_radio_ingress_filters_only_abort_flight_state_and_commands(self):
         source = (ROOT / 'Core/Src/telemetry.c').read_text()
         rx = block(source, 'static void telemetry_radio_rx_locked(', '\n}\n')
-        self.assertIn('telemetry_radio_copy_type(ty)', rx)
-        # Filtered before the router sees the copy; first copies recorded.
-        self.assertLess(rx.index('radio_can_dedupe_seen'), rx.index('seds_router_receive_packed_from_side_at'))
-        self.assertIn('radio_can_dedupe_note(&g_radio_copies, key, now);', rx)
+        # Filtered before the router sees the copy.
+        self.assertLess(rx.index('telemetry_radio_copy_dropped(data, len)'),
+                        rx.index('seds_router_receive_packed_from_side_at'))
+        helper = block(source, 'static uint8_t telemetry_radio_copy_dropped(', '\n}\n')
+        self.assertIn('telemetry_radio_copy_type(ty)', helper)
+        self.assertIn('radio_can_dedupe_note(&g_radio_copies, key, now);', helper)
         # Never on CAN egress: the router's own CAN retransmissions are byte-identical.
         send = block(source, 'static SedsResult tx_send_with_priority(const uint8_t *bytes, size_t len,\n'
                      '                                        uint8_t priority, void *user) {', '\n}\n')
