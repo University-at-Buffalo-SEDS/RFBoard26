@@ -3,6 +3,7 @@
 #include "uart_dma_rx.h"
 #include "recovery_mesh.h"
 #include "recovery_profile.h"
+#include "radio_fec.h"
 #include "main.h"
 #include "sedsnet_config.h"
 #include "tx_api.h"
@@ -276,17 +277,23 @@ static struct {
   volatile uint64_t us;
   uint8_t bytes[RADIO_TS_WATCH_MAX];
 } g_ts_watch;
+/* Bytes after the queued watched frame in `data`, or -1 when it is not in it. */
+static int32_t radio_ts_watch_find(const uint8_t *data, uint16_t len)
+{
+  if (g_ts_watch.state != 1U || len < g_ts_watch.len) return -1;
+  for (uint16_t i = 0U; i + g_ts_watch.len <= len; ++i) {
+    if (memcmp(&data[i], g_ts_watch.bytes, g_ts_watch.len) == 0)
+      return (int32_t)(len - (i + g_ts_watch.len));
+  }
+  return -1;
+}
 /* The watched frame is in this DMA: note how many bytes follow it. */
 static void radio_ts_watch_note_dma(const uint8_t *data, uint16_t len)
 {
-  if (g_ts_watch.state != 1U || len < g_ts_watch.len) return;
-  for (uint16_t i = 0U; i + g_ts_watch.len <= len; ++i) {
-    if (memcmp(&data[i], g_ts_watch.bytes, g_ts_watch.len) == 0) {
-      g_ts_watch.tail = (uint16_t)(len - (i + g_ts_watch.len));
-      g_ts_watch.state = 2U;
-      return;
-    }
-  }
+  const int32_t tail = radio_ts_watch_find(data, len);
+  if (tail < 0) return;
+  g_ts_watch.tail = (uint16_t)tail;
+  g_ts_watch.state = 2U;
 }
 /* The radio UART's configured baud rate (8N1 byte = 10 bit times). */
 static uint32_t radio_ts_watch_baud(void)
@@ -1191,6 +1198,120 @@ static void radio_uart_pack_compact_bundle(radio_tx_item_t *out)
 static const uint8_t g_radio_compact_bundle __attribute__((unused)) = 0U;
 void radio_uart_set_compact_bundle(uint8_t active) { (void)active; }
 #endif
+#if defined(TELEMETRY_ENABLED) && defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC && \
+    !RFBOARD_LORA_SCHEDULER
+/* Packet FEC on the radio side (radio_fec.h; docs/rfd900-air-budget.md,
+ * "Packet FEC in the turn"). The router protects frames it writes itself, but
+ * not the compact bundles packed here, so the writer protects each ordinary
+ * DMA item's frames and appends the repairs that fit to the same item: they
+ * leave in the same UART run (one modem packet) and the item's existing air
+ * accounting (radio_uart_mark_tx_quiet, the packet service credit) charges
+ * them. Repairs that do not fit are dropped, never queued: they never delay
+ * a later frame or an ACK, and never take another turn's head. */
+#define RADIO_FEC 1
+static radio_uart_fec_fn g_radio_fec;
+/* The item being written: repairs may grow it to this many bytes (0: this
+ * item carries none) within this air budget. */
+static uint32_t g_tx_fec_limit;
+static uint32_t g_tx_fec_budget_ms;
+/* Repair bytes and frames appended to the DMA item (removed on a requeue). */
+static uint16_t g_tx_dma_repair_bytes;
+static uint8_t g_tx_dma_repair_frames;
+static uint32_t g_tx_fec_flushed_turn = UINT32_MAX;
+volatile uint32_t g_radio_fec_repairs_written, g_radio_fec_repair_bytes_written;
+volatile uint32_t g_radio_fec_repairs_skipped, g_radio_fec_repair_bytes_skipped;
+void radio_uart_set_fec(radio_uart_fec_fn fec) { g_radio_fec = fec; }
+static uint32_t radio_uart_air_ms(uint16_t len);
+static SedsResult radio_uart_fec_emit(const uint8_t *bytes, size_t len, void *user)
+{
+  radio_tx_item_t *it = (radio_tx_item_t *)user;
+  const uint32_t total = (uint32_t)it->len + RADIO_UART_FRAME_HEADER_SIZE + len;
+  if (!radio_fec_repair_fits(it->len, (uint32_t)len, g_tx_fec_limit) ||
+      total > sizeof(it->data) || radio_uart_air_ms((uint16_t)total) > g_tx_fec_budget_ms) {
+    /* Stop here: later pieces of a split repair are useless without this one. */
+    ++g_radio_fec_repairs_skipped;
+    g_radio_fec_repair_bytes_skipped += (uint32_t)len;
+    g_tx_fec_limit = 0U;
+    return SEDS_ERR;
+  }
+  uint8_t *at = &it->data[it->len];
+  at[0] = RADIO_UART_FRAME_SYNC_0;
+  at[1] = RADIO_UART_FRAME_SYNC_1;
+  at[2] = (uint8_t)(len & 0xFFU);
+  at[3] = (uint8_t)(len >> 8U);
+  memcpy(&at[RADIO_UART_FRAME_HEADER_SIZE], bytes, len);
+  it->len = (uint16_t)total;
+  it->uart_frames++;
+  g_tx_dma_repair_bytes = (uint16_t)(g_tx_dma_repair_bytes + RADIO_UART_FRAME_HEADER_SIZE + len);
+  g_tx_dma_repair_frames++;
+  ++g_radio_fec_repairs_written;
+  g_radio_fec_repair_bytes_written += (uint32_t)len;
+  return SEDS_OK;
+}
+/* Protect every UART data frame of a dequeued item (its bytes before any
+ * repair); repairs of a full or overdue block are appended while they fit.
+ * Frames of an item that may carry no repairs are not protected either, so
+ * no block closes on a frame whose repair has nowhere to go. */
+static void radio_uart_fec_protect_item(radio_tx_item_t *it)
+{
+  if (!g_radio_fec || g_tx_fec_limit == 0U) return;
+  const uint32_t end = it->len;
+  /* A dropped repair closes the item (g_tx_fec_limit 0): later frames go
+   * unprotected rather than into blocks whose repairs could not leave. */
+  for (uint32_t at = 0U; at + RADIO_UART_FRAME_HEADER_SIZE <= end && g_tx_fec_limit != 0U;) {
+    const uint32_t n = (uint32_t)it->data[at + 2U] | ((uint32_t)it->data[at + 3U] << 8U);
+    if (at + RADIO_UART_FRAME_HEADER_SIZE + n > end) break;
+    if (it->data[at] == RADIO_UART_FRAME_SYNC_0 && it->data[at + 1U] == RADIO_UART_FRAME_SYNC_1)
+      (void)g_radio_fec(&it->data[at + RADIO_UART_FRAME_HEADER_SIZE], n,
+                        radio_uart_fec_emit, it);
+    at += RADIO_UART_FRAME_HEADER_SIZE + n;
+  }
+}
+/* A write that failed or timed out goes back to the queue without its
+ * repairs: its frames are protected again when it is written. */
+static void radio_uart_fec_strip(radio_tx_item_t *it)
+{
+  it->len = (uint16_t)(it->len - g_tx_dma_repair_bytes);
+  it->uart_frames = (uint8_t)(it->uart_frames - g_tx_dma_repair_frames);
+  g_tx_dma_repair_bytes = 0U;
+  g_tx_dma_repair_frames = 0U;
+}
+/* End of RF's turn: with the queue empty and the grid locked, still inside
+ * RF's burst share, once per turn: close a block past its flush deadline
+ * (SEDS_FEC_PARAMS_RADIO_INIT: 400 ms) and write the repairs that fit what
+ * is left of the burst as an item of their own. Returns 1 with `it` filled. */
+static uint8_t radio_uart_fec_flush_item(radio_tx_item_t *it, uint32_t budget_ms)
+{
+#if RADIO_TURN_PERIOD_MS > 0
+  const uint32_t now = radio_now_ms();
+  const uint32_t turn = now / RADIO_TURN_PERIOD_MS;
+  if (!g_radio_fec || g_tx_count != 0U || !(g_tx_turn_grid & RADIO_TURN_GRID_LOCKED) ||
+      radio_uart_turn_grid_phase(now) >= RADIO_TURN_BURST_MS ||
+      turn == g_tx_fec_flushed_turn) return 0U;
+  g_tx_fec_flushed_turn = turn;
+  it->len = 0U;
+  it->uart_frames = 0U;
+  it->flow_id = RADIO_UART_SCHED_FALLBACK_FLOW;
+  it->enqueued_ms = now;
+  it->priority = 0U;
+  it->is_heartbeat = 0U;
+  it->control_class = RADIO_UART_CLASS_APPLICATION;
+  g_tx_fec_limit = radio_uart_turn_bytes_left(now);
+  g_tx_fec_budget_ms = budget_ms;
+  g_tx_dma_repair_bytes = 0U;
+  g_tx_dma_repair_frames = 0U;
+  (void)g_radio_fec(NULL, 0U, radio_uart_fec_emit, it);
+  g_tx_fec_limit = 0U;
+  return it->len != 0U;
+#else
+  (void)it;
+  (void)budget_ms;
+  return 0U;
+#endif
+}
+#else
+#define RADIO_FEC 0
+#endif
 static uint8_t radio_uart_dequeue_frame_with_budget(radio_tx_item_t *out, uint32_t budget_ms) {
   uint8_t have = 0U;
   if (!out) return 0U;
@@ -1303,6 +1424,17 @@ static uint8_t radio_uart_dequeue_frame_with_budget(radio_tx_item_t *out, uint32
       }
       /* A requeued batch loses its offsets and reports as its oldest frame. */
       if (ack_batch) g_tx_dma_ack_frames = out->uart_frames;
+#if RADIO_FEC
+      /* Ordinary batches only (no ACK, command or other control item), and
+       * none with a time sync frame in it: checked while the frames are
+       * still plain, before packing. */
+      g_tx_fec_limit = ordinary_batch && !ack_batch &&
+          radio_fec_item_eligible(out->data, out->len) &&
+          radio_ts_watch_find(out->data, out->len) < 0 ? batch_limit : 0U;
+      g_tx_fec_budget_ms = budget_ms;
+      g_tx_dma_repair_bytes = 0U;
+      g_tx_dma_repair_frames = 0U;
+#endif
 #if RADIO_COMPACT_BUNDLE
       /* Receipt batches keep their per-frame DMA receipt accounting. */
       if (ordinary_batch && !ack_batch) radio_uart_pack_compact_bundle(out);
@@ -2105,6 +2237,9 @@ uint32_t radio_uart_process_tx_with_budget(uint32_t budget_ms)
       g_tx_dma_busy = 0U;
       g_tx_dma_preserves_rx = 0U;
       g_tx_dma_recoveries++;
+#if RADIO_FEC
+      radio_uart_fec_strip(&g_tx_dma_item);
+#endif
       if (radio_uart_requeue_frame_front(&g_tx_dma_item) != HAL_OK) {
         g_tx_drops++;
         radio_uart_classify_packet_drop(g_tx_dma_item.priority,
@@ -2155,9 +2290,16 @@ uint32_t radio_uart_process_tx_with_budget(uint32_t budget_ms)
 #endif
   }
   while (sent < RADIO_UART_TX_FRAMES_PER_SERVICE && !g_tx_dma_busy &&
-         radio_uart_dequeue_frame_with_budget(&item, budget_ms)) {
+         (radio_uart_dequeue_frame_with_budget(&item, budget_ms)
+#if RADIO_FEC
+          || (!borrowed_ack && radio_uart_fec_flush_item(&item, budget_ms))
+#endif
+          )) {
 #if !RFBOARD_LORA_SCHEDULER
     g_tx_ack_only_admission = 0U;
+#endif
+#if RADIO_FEC
+    radio_uart_fec_protect_item(&item);
 #endif
     g_tx_dma_item = item;
     g_tx_dma_busy = 1U;
@@ -2213,6 +2355,9 @@ uint32_t radio_uart_process_tx_with_budget(uint32_t budget_ms)
       if (!borrowed_ack) g_tx_quiet_until_ms = radio_now_ms();
 #else
       g_tx_quiet_until_ms = radio_now_ms();
+#endif
+#if RADIO_FEC
+      radio_uart_fec_strip(&g_tx_dma_item);
 #endif
       if (radio_uart_requeue_frame_front(&g_tx_dma_item) != HAL_OK) {
         g_tx_drops++;

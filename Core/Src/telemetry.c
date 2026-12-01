@@ -489,6 +489,24 @@ static uint8_t telemetry_radio_frame_obsolete(const uint8_t *frame, size_t len) 
              ? 1U : 0U;
 }
 
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC && !RFBOARD_LORA_SCHEDULER
+/* radio.c's writer protects the compact bundles it packs (radio_fec.h):
+ * protect one frame of the radio side, or (frame NULL) flush an overdue
+ * block; repairs go to `emit` after the router lock is released. */
+static SedsResult telemetry_radio_fec(const uint8_t *frame, size_t len, SedsTransmitFn emit,
+                                      void *user) {
+  SedsResult result = SEDS_ERR;
+  if (!telemetry_router_enter()) return result;
+  if (g_router.r && g_radio_side_id >= 0) {
+    const uint32_t side = (uint32_t)g_radio_side_id;
+    result = (SedsResult)(frame ? seds_router_fec_protect_frame(g_router.r, side, frame, len,
+                                                                emit, user)
+                                : seds_router_fec_flush_side(g_router.r, side, false, emit, user));
+  }
+  (void)telemetry_router_leave();
+  return result;
+}
+#endif
 
 static SedsResult radio_tx_send(const uint8_t *bytes, size_t len,
                                 uint8_t priority, void *user) {
@@ -1181,6 +1199,9 @@ static SedsResult init_telemetry_router_locked(void) {
 #endif
   /* SEDSnet 9: declared CAN/radio link estimates and radio FEC parameters. */
   rf_sedsnet_configure_links(r, g_can_side_id, g_radio_side_id, RF_RFD_SERIAL_BREAK_MS);
+#if defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC && !RFBOARD_LORA_SCHEDULER
+  radio_uart_set_fec(telemetry_radio_fec);
+#endif
   telemetry_memory_profile_mark(3U);
 
   /* The router and both relay sides exist. Everything below is an optional

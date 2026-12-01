@@ -92,6 +92,77 @@ never evicts queued work or delays an ACK beyond the same turn; it is not
 queued during the startup modem check. A station that predates the beacon
 logs it as a rejected command frame and otherwise ignores it.
 
+## Packet FEC in the turn
+
+SEDSnet 9 packet FEC runs on the radio side with `SEDS_FEC_PARAMS_RADIO_INIT`
+(k = 2, r = 1 XOR repair, flush 400 ms, adaptive: no repairs below 2 %
+measured loss, a probe repair at most once per 8 blocks and per second;
+`SEDSNET_FEC_XOR`). The radio carries compact bundles that `radio.c` packs
+and writes itself, so the router does not protect them; the writer does
+(`Core/Inc/radio_fec.h`):
+
+- After a DMA item is assembled (and packed into bundles), every UART data
+  frame in it (`A5 5A`, a bundle or a plain SDK frame) goes to
+  `seds_router_fec_protect_frame` through telemetry.c's hook (router lock
+  taken; the repairs reach the writer after it is released).
+- A repair is appended to the same item as a UART data frame of its own,
+  after all of the item's frames, only while the item stays within its
+  limit (what is left of RF's 60 ms burst share at 115200 baud, the batch
+  limit, the 1028 B buffer) and `radio_uart_air_ms(item) <= budget_ms`. The
+  repair bytes are part of the item, so `radio_uart_mark_tx_quiet` and the
+  packet service credit charge their air like any other byte: the router's
+  backlog model never sees them, the writer's turn budget does.
+- A repair that does not fit is dropped and counted; the item takes no
+  further repairs and its later frames are not protected (no block closes
+  on a frame whose repair could not leave). Nothing is queued for a later
+  turn, so a repair never takes the head of the next turn, never delays a
+  queued frame, and never displaces an ACK or an Abort acknowledgement.
+- Only ordinary batches carry repairs. ACK batches, commands and other
+  independent control, the beacon (a command frame) and any item holding a
+  time sync frame (types 4–6, or the frame `radio_uart_watch_frame` watches)
+  are neither protected nor followed by repairs: trailing repair bytes in
+  the same modem packet would move the time sync frame's end of air, which
+  the station stamps (and the turn grid rests on).
+- End of turn: on the locked grid, with nothing queued, the UART and air
+  idle and the phase still inside RF's burst share, once per grid turn the
+  writer calls `seds_router_fec_flush_side(force = false)`: a block past its
+  400 ms flush deadline closes and its repairs leave as an item of their
+  own if they fit what is left of the share. Otherwise a stale block closes
+  at the next protected frame and its repair follows that item.
+- A write that fails or times out is requeued without its repairs; its
+  frames are protected again when written.
+
+Received repairs (`0x68`/`0x69` first byte) arrive as UART data frames (CRC32
+over the whole repair) or inside the station's RR envelope (`0xFA`
+self-checked or `0xE5` AV-bay data); both unwrap to the repair, which the
+radio receive path hands to the router's radio side unchanged (the copy
+filter below keys only on known command types and never matches a repair).
+
+Counters (RAM, read over SWD or in the simulator): `g_radio_fec_repairs_written`,
+`g_radio_fec_repair_bytes_written`, `g_radio_fec_repairs_skipped`,
+`g_radio_fec_repair_bytes_skipped`. BOARD_HEALTH has no free word, so they are
+not reported on the air; the station's FEC receive counters (repairs
+received, frames recovered) show the same traffic from the ground.
+
+Cost: release image +1,840 B flash (the SEDSnet encoder now linked; free
+flash 5,660 -> 3,820 B), +40 B RAM; the LoRa and no-telemetry images are unchanged.
+
+### Bench checks (HITL)
+
+1. Clean link, RF and GS on the bench: after about 64 protected frames the
+   repairs stop except probes (`g_radio_fec_repairs_written` grows at most
+   about once a second; the GS reports RF's measured loss below 2 %).
+2. Attenuated link (step attenuator or distance until `ATI7` shows a few
+   percent packet loss): repairs resume (one per two bundles), the GS's
+   recovered-frame counter rises, and `g_radio_fec_repairs_skipped` stays a
+   small fraction of `g_radio_fec_repairs_written`. Compare the GS's
+   measured loss with the modem's own `ATI7` error counters on both ends.
+3. Time sync and the turn grid stay locked with repairs on (beacon flag,
+   station time-sync error unchanged against a run with RF's repairs off,
+   `seds_router_set_fec_enabled(r, false)`).
+4. Scope or modem log: RF's air still ends by about phase 115 ms with
+   repairs in the burst.
+
 ## Abort/command copies and CAN egress pacing
 
 The station repeats an Abort in its safety slot every turn and the RRLS in

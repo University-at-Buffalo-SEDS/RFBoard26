@@ -21,7 +21,8 @@ class RadioTimeSyncWatchOffsetTests(unittest.TestCase):
     def test_a_frame_early_in_a_burst_gets_its_own_departure_time(self):
         source = (ROOT / "Core/Src/radio.c").read_text()
         try:
-            dma = _function(source, "static void radio_ts_watch_note_dma(")
+            dma = _function(source, "static int32_t radio_ts_watch_find(") + \
+                _function(source, "static void radio_ts_watch_note_dma(")
             done = _function(source, "static void radio_ts_watch_note_complete(")
         except ValueError:
             dma = done = ""

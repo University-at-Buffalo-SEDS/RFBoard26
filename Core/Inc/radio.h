@@ -103,6 +103,15 @@ HAL_StatusTypeDef radio_uart_subscribe_rx(radio_rx_cb_t cb, void *user);
 void radio_uart_process_rx(void);
 /* 1 once the radio side carries SEDSnet compact bundles (telemetry init). */
 void radio_uart_set_compact_bundle(uint8_t active);
+/* Radio packet FEC (radio_fec.h): the telemetry router's per-frame protect
+ * (frame != NULL) or end-of-turn flush (frame == NULL, closes only an
+ * overdue block) of the radio side; `emit` receives each repair. */
+#if defined(TELEMETRY_ENABLED) && defined(SEDS_ENABLE_FEC) && SEDS_ENABLE_FEC
+#include "sedsnet_config.h"
+typedef SedsResult (*radio_uart_fec_fn)(const uint8_t *frame, size_t len, SedsTransmitFn emit,
+                                        void *user);
+void radio_uart_set_fec(radio_uart_fec_fn fec);
+#endif
 /* Air turns on the network-time grid (thread context, every loop pass):
  * locked, and network time % turn period now. Unlocked: traffic turns. */
 void radio_uart_set_turn_grid(uint8_t locked, uint32_t net_phase_ms);

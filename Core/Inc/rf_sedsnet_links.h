@@ -36,15 +36,15 @@ static inline void rf_sedsnet_configure_links(SedsRouter *r, int32_t can_side,
    * adaptive; an AUTO compact-bundle side resolves to the same. The CAN side
    * stays AUTO: a shared bus gets no repairs.
    *
-   * TODO(radio FEC): the radio carries compact bundles that radio.c packs and
-   * writes itself, so the router does not protect them. Once the RFD slot
-   * rework of radio.c lands, its bundle writer must call
-   *   seds_router_fec_protect_frame(r, radio_side, bundle, len, emit, user)
-   * after each bundle it writes, and at the end of each turn
-   *   seds_router_fec_flush_side(r, radio_side, false, emit, user)
-   * writing the repairs `emit` receives inside the same turn (they bypass the
-   * router's backlog model, so count them in the turn's air budget). Until
-   * then these parameters send no repairs; received repairs are decoded. */
+   * The radio carries compact bundles that radio.c packs and writes itself,
+   * so the router does not protect them: radio.c's writer does (radio_fec.h,
+   * docs/rfd900-air-budget.md "Packet FEC in the turn"). It protects every
+   * frame of an ordinary DMA item through telemetry.c's hook
+   * (seds_router_fec_protect_frame) and appends the repairs that fit RF's
+   * turn burst and air budget to the same item; at the end of a locked turn
+   * with nothing queued it flushes an overdue block
+   * (seds_router_fec_flush_side, force = false). Repairs that do not fit are
+   * dropped and counted (g_radio_fec_repairs_skipped). */
   const SedsFecParams radio = SEDS_FEC_PARAMS_RADIO_INIT;
   (void)seds_router_set_side_fec(r, (uint32_t)radio_side, &radio);
 #endif

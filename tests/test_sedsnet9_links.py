@@ -14,7 +14,8 @@ class Sedsnet9LinkConfigurationTest(unittest.TestCase):
         self.assertIn("set(SEDSNET_FEC_XOR ON", cmake)
         links = (ROOT / "Core/Inc/rf_sedsnet_links.h").read_text()
         self.assertIn("SEDS_FEC_PARAMS_RADIO_INIT", links)
-        self.assertIn("TODO(radio FEC)", links)
+        self.assertNotIn("TODO(radio FEC)", links)
+        self.assertIn("radio_uart_set_fec(telemetry_radio_fec);", telemetry)
         self.assertIn("rf_sedsnet_configure_links(r, g_can_side_id, g_radio_side_id", telemetry)
         self.assertEqual(links.count("seds_router_set_side_link_estimate("), 2)
 
