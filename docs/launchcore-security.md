@@ -20,7 +20,7 @@ and `docs/migration.md` in the pinned checkout
 - `strings` on the bootloader binary tells them apart:
   `LAUNCHCORE-SIGNING-ED25519` or `LAUNCHCORE-NO-SIGN-BENCH-BUILD`.
 
-Verifier: Monocypher (`LAUNCHCORE_ED25519_BACKEND=monocypher`, about 12-16 ms per check at 170 MHz). Hashing hardware: the STM32G4 CRC unit computes the image CRC-32 in the bootloader and the application (`crc32_stm32.c`); the G4 has no HASH peripheral, so SHA-256 stays in software.
+Verifier: Monocypher (`LAUNCHCORE_ED25519_BACKEND=monocypher`, about 12-16 ms per check at 170 MHz). Hashing hardware: the STM32G4 CRC unit computes the image CRC-32 in the bootloader (`crc32_stm32.c`); the application keeps the software CRC-32 (see Sizes); the G4 has no HASH peripheral, so SHA-256 stays in software.
 
 ## Team key
 
@@ -79,9 +79,9 @@ Only the bootloader region and slot A changed; the delta region, metadata and pe
 | | Before (LaunchCore 2.x, `a2f9369`) | After (3.0) |
 | --- | --- | --- |
 | Bootloader | 8,864 B of 16,384 (54.1 %) | 20,240 B of 32,768 (61.8 %) |
-| Application | 451,692 B of 474,624 (22,932 B free) | 452,236 B of 458,240 (6,004 B free, 98.7 %) |
+| Application | 451,692 B of 474,624 (22,932 B free) | 451,708 B of 458,240 (6,532 B free, 98.6 %) |
 
-The application grew by 544 B (the CRC-unit backend replaces the software CRC-32). **The margin is thin:** 5.9 KiB remain in slot A. If the application needs more room: shrink the bootloader region to 24 KiB (the signing bootloader is 20.2 KB; +8 KiB for slot A, 14.2 KB free), shrink the 24 KiB delta region (larger OTAs fall back to wired recovery), or build the application with the software CRC-32 (+0.5 KiB).
+The application keeps LaunchCore's software CRC-32 and is within a few bytes of its 2.x size. An application built with the CRC-unit backend (`crc32_stm32.c`, about +0.6 KB) failed the full-bay network simulation on Valve: the backend masks interrupts while it borrows the CRC unit that `Core/Src/board_crc32.c` uses for SEDSnet frames, and Valve then dropped CAN TX frames (14 rejections) and ThreadX's check of its data-acquisition thread stack failed in 4 of 5 runs. With the software CRC-32 in the application there were no rejections and that check failed in 1 of 8 runs (0 of 2 for the 2.x firmware); the remaining failure is a write into that stack array (the watermark stays at 2.9 KB free) and is an open item for the Valve firmware. The application only checks metadata and persistent records, so the software CRC costs nothing measurable; the bootloader, which checks the whole image on every boot, uses the CRC unit. **The margin is thin:** 6.4 KiB remain in slot A. If the application needs more room: shrink the bootloader region to 24 KiB (the signing bootloader is 20.2 KB; +8 KiB for slot A, 14.7 KB free), or shrink the 24 KiB delta region (larger OTAs fall back to wired recovery).
 
 ## Provisioning
 

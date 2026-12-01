@@ -76,7 +76,7 @@ else()
 endif()
 
 # Hashing hardware (LaunchCore migration step 7): the G4 CRC unit computes the
-# image CRC-32 in the bootloader and the application. The G4 has no HASH
+# image CRC-32 in the bootloader. The G4 has no HASH
 # peripheral, so SHA-256 stays in software.
 launchcore_select_crc32_backend(OUT _launchcore_crc32_backend
     FAMILY STM32G4
@@ -113,7 +113,11 @@ if(DEFINED LAUNCHCORE_DELTA_SIZE)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         "$<$<BOOL:${ENABLE_TELEMETRY}>:${CMAKE_SOURCE_DIR}/Core/Src/ota_stream.c>"
         "${CMAKE_SOURCE_DIR}/Core/Src/launchcore_delta_format.c"
-        "${_launchcore_crc32_source}"
+        # The application keeps the software CRC-32: it checks only metadata
+        # and persistent records, and LaunchCore's CRC-unit backend masks
+        # interrupts while it borrows the unit board_crc32.c uses for SEDSnet
+        # frames (in the full-bay simulation that cost Valve CAN TX slots).
+        "${LAUNCHCORE_CRC32_SOFTWARE_SOURCE}"
         "${sedslaunchcore_SOURCE_DIR}/bootloader/src/metadata.c"
         "${sedslaunchcore_SOURCE_DIR}/bootloader/src/persist.c"
         "${sedslaunchcore_SOURCE_DIR}/update_lib/src/delta_update.c"
