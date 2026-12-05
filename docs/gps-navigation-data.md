@@ -5,6 +5,9 @@ new type, **GPS_NAV**, with velocity, accuracy and fix quality at the receiver's
 computer uses the fix age and accuracy to decide which fixes it trusts; the ground station gets the
 same packet. **GPS_DATA is unchanged** (3 floats) and still carries the FC's Recovery reports.
 
+The writeup with the FC estimator in depth and the simulated-flight charts is
+[`gps-nav-and-fc-estimator.pdf`](gps-nav-and-fc-estimator.pdf) (also in FlightComputer26/docs).
+
 ## Receiver configuration (`Core/Src/neom9n_config.c`)
 
 `GPS_CONFIG_ROCKET_SAFE`, applied at boot in RAM only (CFG-VALSET, one key per step, one deadline for
