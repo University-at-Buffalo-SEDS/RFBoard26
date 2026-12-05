@@ -121,20 +121,46 @@ change, with RF GPS_DATA, keep working. The simulated RF board emits GPS_NAV.
 
 ## Verification
 
-* RF host tests: `tests/test_gps_nav_pvt.py` (the real driver against a fake SPI: every field,
-  checksum, skipped frames, unusable fixes, NMEA ignored while NAV-PVT flows, NMEA fallback),
-  `tests/test_gps_config_budget.py` (the longer configuration still inside its deadline).
-* FC host replay (`tools/igt_replay_host.py`, on Linux with `gcc -m32`): the real estimator through a
-  recorded flight, all phases. `IGT_SILENT=baro:<t0>:<t1>` forces the descent GPS fallback;
-  `IGT_GPS_VACC=<m>` sets the replayed fixes' reported vertical accuracy (30: refused, -1: unknown).
-* RF: `tests/test_radio_gps_thinning.py` (1 Hz per sender on air, other types untouched).
+**Host tests.**
+* RF: `tests/test_gps_nav_pvt.py` (the real driver against a fake SPI: every field, checksum, skipped
+  frames, unusable fixes, NMEA ignored while NAV-PVT flows, NMEA fallback),
+  `tests/test_radio_gps_thinning.py` (1 Hz per sender on air, other types untouched),
+  `tests/test_gps_config_budget.py` (the longer configuration inside its deadline).
 * FC: `tests/test_packet_alignment.py` (GPS_NAV and GPS_DATA at every byte alignment, 2D refused),
   `tests/test_ground_test.py` (fix age from the stamp, replayed fixes).
-* Firmware simulator (native bay, real RF + FC firmware, station flight model;
-  `FirmwareSimulator/native/shim/src/sim_gps.c`): the NEO-M9N model honours the firmware's CFG-VALSET,
-  emits NAV-PVT at the configured rate, and with the airborne <4g model drops the fix past 4 g or
-  100 m/s vertical (boost), reacquiring 2 s after. The Renode model still sends NMEA only (the
-  firmware's fallback path).
+
+**FC host replay** (`tools/igt_replay_host.py`, Linux `gcc -m32`; the real estimator through the five
+`GroundStation26/test-data/igt` flights, all phases). `IGT_SILENT=baro:<t0>:<t1>` silences the
+barometer (descent GPS fallback); `IGT_GPS_VACC=<m>` sets the replayed fixes' vertical accuracy.
+
+* GPS and barometer healthy: identical to the previous firmware on all five flights.
+* Barometer out in descent: the main fires within 0.25 s of the healthy run at every reported accuracy
+  from 3 to 60 m (and unknown). A first version that *refused* fixes worse than 15 m fired the main
+  about 12 s early (dead reckoning drifted low); fixes are now weighted by their accuracy instead.
+  Landing is detected later with coarse fixes (up to ~10 s at 60 m): the estimate is smoother.
+
+**Firmware simulation** (native bay on a Linux machine: every board's real firmware, the station's
+flight model, `GroundStation26/tools/firmware_sim_e2e.py --mode hitl`):
+
+* Full flight (fill, Armed, Launch, Ascent, Coast, Apogee, Descent, Reefing, Landed, Abort readback):
+  all checks pass, apogee about 2.1-2.2 km, drogue ~T+23 s, main ~T+91 s.
+* The receiver is configured for NAV-PVT; the station gets GPS_NAV at 1.0 Hz with accuracy and
+  velocity (vertical velocity from -190 m/s climbing to +25 m/s under drogue); the FC gets every fix
+  (GPS interval about 260 ms).
+* With `gps_air4g_dropout`: one 14 s GPS gap from liftoff (boost, then 2 s reacquisition); flight and
+  deployments unchanged; the FC's "delayed GPS" warning covers exactly the gap.
+
+The simulation found three problems, all fixed:
+
+1. SEDSnet telemetry reaches the radio through `radio_uart_send_bytes_priority`
+   (`radio_uart_enqueue_sedsnet_parts`), not `radio_uart_enqueue_frame`: the GPS thinning now runs in
+   both.
+2. `ubx_send_message` reads 50 bytes after each frame; a receiver that ACKs within them (the
+   simulator's, possibly a real one) had its ACK discarded, so the configuration stopped at its first
+   step and the receiver stayed on NMEA. The ACK/NAK seen in that read is now used. This predates
+   GPS_NAV.
+3. The FC's `GPS_DELAY_MS` was 200 ms, shorter than any fix interval, so "delayed GPS" fired almost
+   continuously; it is now 2 s (the estimator's GPS freshness).
 
 ## Next: GPS in the flight filter (not done)
 
