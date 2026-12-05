@@ -1329,16 +1329,47 @@ static SedsResult log_telemetry_asynchronous_locked(SedsDataType data_type, cons
    * Dispatch into the transport immediately; the transport scheduler still
    * controls when bytes reach the wire.
    */
-  if (data_type == SEDS_DT_GPS_DATA) ++g_sim_gps_publish_attempts;
+  if ((data_type == SEDS_DT_GPS_DATA || data_type == SEDS_DT_GPS_NAV)) ++g_sim_gps_publish_attempts;
   const SedsResult result = seds_router_log_typed(
       g_router.r, data_type, data, element_count, element_size,
       guess_kind_from_elem_size(element_size));
-  if (data_type == SEDS_DT_GPS_DATA && result == SEDS_OK) ++g_sim_gps_publish_ok;
+  if ((data_type == SEDS_DT_GPS_DATA || data_type == SEDS_DT_GPS_NAV) && result == SEDS_OK) ++g_sim_gps_publish_ok;
   return result;
 #else
   (void)data_type;
   print_data_no_telem((void *)data, element_count * element_size);
   return SEDS_OK;
+#endif
+}
+
+/* As log_telemetry_asynchronous, stamped age_ms before now in network time
+ * (when the value was measured, e.g. when a GPS fix was read). Without
+ * network time the router's own stamp is used. */
+SedsResult log_telemetry_asynchronous_aged(SedsDataType data_type, const void *data,
+                                           size_t element_count, size_t element_size,
+                                           uint32_t age_ms) {
+#ifdef TELEMETRY_ENABLED
+  if (!data || element_count == 0U || element_size == 0U) return SEDS_BAD_ARG;
+  if (!telemetry_router_enter()) return SEDS_BAD_ARG;
+  SedsResult result;
+  uint64_t network_ms = 0ULL;
+  if (!g_router.r && init_telemetry_router() != SEDS_OK) {
+    result = SEDS_ERR;
+  } else if (seds_router_get_network_time_ms(g_router.r, &network_ms) == SEDS_OK &&
+             network_ms > (uint64_t)age_ms) {
+    const uint64_t stamp = network_ms - (uint64_t)age_ms;
+    if ((data_type == SEDS_DT_GPS_DATA || data_type == SEDS_DT_GPS_NAV)) ++g_sim_gps_publish_attempts;
+    result = seds_router_log_typed_ex(g_router.r, data_type, data, element_count, element_size,
+                                      guess_kind_from_elem_size(element_size), &stamp, 0);
+    if ((data_type == SEDS_DT_GPS_DATA || data_type == SEDS_DT_GPS_NAV) && result == SEDS_OK) ++g_sim_gps_publish_ok;
+  } else {
+    result = log_telemetry_asynchronous_locked(data_type, data, element_count, element_size);
+  }
+  if (!telemetry_router_leave() && result == SEDS_OK) return SEDS_ERR;
+  return result;
+#else
+  (void)age_ms;
+  return log_telemetry_asynchronous(data_type, data, element_count, element_size);
 #endif
 }
 

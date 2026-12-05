@@ -70,6 +70,10 @@ static unsigned radio_uart_lock_tx_queue(void){return HAL_OK;}
 static void radio_uart_unlock_tx_queue(void){}
 static uint32_t clock_ms=1, g_tx_drops, g_tx_drop_stale;
 static uint32_t radio_now_ms(void){return clock_ms;}
+/* GPS thinning (radio_gps_thin) sees no type here: scheduler cases are never thinned. */
+#define SEDS_DT_GPS_DATA 100U
+#define SEDS_DT_GPS_NAV 238278026U
+static uint32_t radio_uart_flow_id_from_payload(const uint8_t *p, size_t n, uint64_t *t){(void)p;(void)n;(void)t;return 0U;}
 static uint32_t radio_uart_queue_index_at_offset(uint32_t offset){return offset;}
 static uint32_t radio_uart_air_ms(uint16_t n){return n;}
 '''

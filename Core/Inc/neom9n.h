@@ -87,6 +87,16 @@ typedef struct {
     bool fix_seen;              // A fix has ever been parsed
     uint32_t last_fix_tick;     // HAL tick of the last sentence with a fix
      
+    // UBX NAV-PVT (velocity, accuracy, fix type). With NMEA only these stay
+    // unknown: accuracies -1, velocities 0, fix_type 3 while valid_fix.
+    float vel_n, vel_e, vel_d;  // m/s, NED (down positive)
+    float h_acc, v_acc;         // m, -1 unknown
+    float s_acc;                // m/s, -1 unknown (velocities then invalid)
+    uint8_t fix_type;           // 0 none, 2 2D, 3 3D, 4 GNSS+DR
+    bool pvt_seen;              // A NAV-PVT has ever been parsed
+    uint32_t last_pvt_tick;     // HAL tick of the last NAV-PVT
+    bool new_fix;               // A position update not yet published
+    uint32_t fix_tick;          // HAL tick the published position was read
     // Internal buffers for reduced stack usage
     uint8_t field_buffer[NMEA_MAX_FIELD_LENGTH]; 
 } NEOM9N_t;
@@ -99,11 +109,25 @@ typedef struct {
 #define GPS_STATUS_SILENT_MS        3000U
 #define GPS_STATUS_STALE_MS         5000U
 
+// UBX NAV-PVT on SPI (u-blox M9 interface description)
+#define UBX_CLASS_NAV               0x01U
+#define UBX_NAV_PVT                 0x07U
+#define UBX_NAV_PVT_LEN             92U
+#define UBX_MAX_SKIP_LEN            1024U   // Longer frames are noise: resync
+// NMEA is ignored while NAV-PVT flows (a partly applied config can leave both on)
+#define GPS_PVT_FRESH_MS            2000U
+
+// GPS_NAV payload: lat, lon, alt_msl, vel_n, vel_e, vel_d, h_acc, v_acc,
+// s_acc, fix_type, num_sv (float32 each)
+#define GPS_NAV_COUNT               11U
+
 // Function prototypes
 void gps_pack_status(const NEOM9N_t *packet, uint32_t now_tick, float status[4]);
 void gps_init(NEOM9N_t *packet, SPI_HandleTypeDef *hspi);
 bool gps_has_fix(const NEOM9N_t *packet);
-void pack_gps_data(const NEOM9N_t *packet, float *buffer);
+void pack_gps_data(const NEOM9N_t *packet, float buffer[GPS_NAV_COUNT]);
+NEOM9N_status_t read_ubx_frame(NEOM9N_t *packet, uint32_t max_wait);
+bool gps_parse_nav_pvt(NEOM9N_t *packet, const uint8_t *p, uint16_t len);
 uint64_t get_datetime_data(const NEOM9N_t *packet);
 NEOM9N_status_t read_nmea_gga(NEOM9N_t *packet, uint32_t max_wait);
 NEOM9N_status_t read_nmea_rmc(NEOM9N_t *packet, uint32_t max_wait);

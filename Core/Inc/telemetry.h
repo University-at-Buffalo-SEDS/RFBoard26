@@ -30,6 +30,9 @@ SedsResult log_telemetry_asynchronous(SedsDataType data_type, const void *data,
                                       size_t element_count, size_t element_size);
 
 SedsResult log_telemetry_string_asynchronous(SedsDataType data_type, const char *str);
+SedsResult log_telemetry_asynchronous_aged(SedsDataType data_type, const void *data,
+                                           size_t element_count, size_t element_size,
+                                           uint32_t age_ms);
 
 SedsResult dispatch_tx_queue(void);
 

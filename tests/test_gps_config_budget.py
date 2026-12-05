@@ -23,17 +23,19 @@ class GpsConfigurationBudgetTests(unittest.TestCase):
 #define CFG_NAVSPG_DYNMODEL 1U
 #define CFG_RATE_MEAS 2U
 #define CFG_RATE_NAV 3U
-#define CFG_MSGOUT_NMEA_ID_GGA_SPI 4U
-#define CFG_MSGOUT_NMEA_ID_RMC_SPI 5U
-#define CFG_MSGOUT_NMEA_ID_GNS_SPI 6U
-#define CFG_MSGOUT_NMEA_ID_GLL_SPI 7U
-#define CFG_MSGOUT_NMEA_ID_GSA_SPI 8U
-#define CFG_MSGOUT_NMEA_ID_GSV_SPI 9U
-#define CFG_MSGOUT_NMEA_ID_VTG_SPI 10U
+#define CFG_MSGOUT_NMEA_ID_GGA_SPI 6U
+#define CFG_MSGOUT_NMEA_ID_RMC_SPI 7U
+#define CFG_MSGOUT_NMEA_ID_GNS_SPI 8U
+#define CFG_MSGOUT_NMEA_ID_GLL_SPI 9U
+#define CFG_MSGOUT_NMEA_ID_GSA_SPI 10U
+#define CFG_MSGOUT_NMEA_ID_GSV_SPI 11U
+#define CFG_MSGOUT_NMEA_ID_VTG_SPI 12U
+#define CFG_SPIOUTPROT_UBX 4U
+#define CFG_MSGOUT_UBX_NAV_PVT_SPI 5U
 typedef struct { int unused; } SPI_HandleTypeDef;
 typedef struct {
  uint32_t dynamic_model, update_rate_ms;
- bool enable_gga, enable_rmc, enable_gns;
+ bool enable_gga, enable_rmc, enable_gns, enable_nav_pvt;
  uint8_t layers;
 } gps_config_t;
 static uint32_t now, started, mode, calls, ack_calls, previous_budget;
@@ -59,7 +61,7 @@ static void reset(uint32_t start, uint32_t test_mode) {
  now=started=start; mode=test_mode; calls=ack_calls=0; previous_budget=3000;
 }
 int main(void) {
- SPI_HandleTypeDef spi={0}; gps_config_t cfg={8,250,true,true,false,1};
+ SPI_HandleTypeDef spi={0}; gps_config_t cfg={8,250,false,false,false,true,1};
  // Missing ACK, stuck send, and a very slow ACK all remain inside one budget.
  for(unsigned failure=0;failure<3;failure++) {
   reset(5000,failure); assert(!gps_configure_custom(&spi,&cfg,3000));
@@ -70,7 +72,7 @@ int main(void) {
  assert(!gps_configure_custom(&spi,&cfg,3000));
  assert((uint32_t)(now-started)==3000 && calls==1);
  reset(5000,3); assert(gps_configure_custom(&spi,&cfg,3000));
- assert(calls==10 && ack_calls==10 && (uint32_t)(now-started)<3000);
+ assert(calls==12 && ack_calls==12 && (uint32_t)(now-started)<3000);
  reset(0,3); assert(!gps_configure_custom(&spi,&cfg,0));
  assert(!gps_configure_custom(&spi,NULL,3000) && calls==0);
 }

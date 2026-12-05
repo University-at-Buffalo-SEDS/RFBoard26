@@ -18,9 +18,10 @@
 const gps_config_t GPS_CONFIG_ROCKET_SAFE = {
     .dynamic_model = DYNMODEL_AIR4,
     .update_rate_ms = 250,       // 4 Hz (250ms)
-    .enable_gga = true,          // Has alt
-    .enable_rmc = true,          // Has date
+    .enable_gga = false,         // NAV-PVT replaces GGA (left on if the config stops early)
+    .enable_rmc = false,         // NAV-PVT replaces RMC
     .enable_gns = false,         // Redundant with GGA
+    .enable_nav_pvt = true,      // Position, velocity, accuracy, fix type, time
     .layers = UBX_CFG_LAYER_RAM  // RAM only - SAFE
 };
 
@@ -35,6 +36,7 @@ const gps_config_t GPS_CONFIG_ROCKET_PERSISTENT = {
     .enable_gga = true,
     .enable_rmc = true,
     .enable_gns = false,
+    .enable_nav_pvt = false,
     .layers = UBX_CFG_LAYER_RAM | UBX_CFG_LAYER_FLASH  // PERSISTENT
 };
 
@@ -271,6 +273,10 @@ bool gps_configure_custom(SPI_HandleTypeDef *hspi, const gps_config_t *config, u
         {CFG_NAVSPG_DYNMODEL, (uint32_t)config->dynamic_model, 1, 200},
         {CFG_RATE_MEAS, (uint32_t)config->update_rate_ms, 2, 200},
         {CFG_RATE_NAV, 1, 2, 200},
+        /* NAV-PVT before the NMEA outputs go off: a configuration that stops
+         * early (a short recovery budget) keeps NMEA, never leaves nothing. */
+        {CFG_SPIOUTPROT_UBX, 1, 1, 0},
+        {CFG_MSGOUT_UBX_NAV_PVT_SPI, config->enable_nav_pvt ? 1U : 0U, 1, 100},
         {CFG_MSGOUT_NMEA_ID_GGA_SPI, config->enable_gga ? 1U : 0U, 1, 100},
         {CFG_MSGOUT_NMEA_ID_RMC_SPI, config->enable_rmc ? 1U : 0U, 1, 100},
         {CFG_MSGOUT_NMEA_ID_GNS_SPI, config->enable_gns ? 1U : 0U, 1, 100},

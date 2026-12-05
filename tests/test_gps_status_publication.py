@@ -62,6 +62,7 @@ typedef uint32_t SedsDataType;
 typedef int SedsResult;
 #define SEDS_OK 0
 SedsResult log_telemetry_asynchronous(SedsDataType, const void *, size_t, size_t);
+SedsResult log_telemetry_asynchronous_aged(SedsDataType, const void *, size_t, size_t, uint32_t);
 void telemetry_set_unix_time_ms(uint64_t);
 ''',
 }
@@ -133,6 +134,13 @@ HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *h, const uint8_t *t
     return HAL_OK;
 }
 
+SedsResult log_telemetry_asynchronous(SedsDataType type, const void *data,
+                                      size_t count, size_t size);
+SedsResult log_telemetry_asynchronous_aged(SedsDataType type, const void *data,
+                                           size_t count, size_t size, uint32_t age_ms) {
+    (void)age_ms;
+    return log_telemetry_asynchronous(type, data, count, size);
+}
 SedsResult log_telemetry_asynchronous(SedsDataType type, const void *data,
                                       size_t count, size_t size) {
     if (type == SEDS_DT_GPS_SATELLITE_NUMBER) ++sat_count;

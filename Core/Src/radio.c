@@ -864,6 +864,55 @@ static void radio_uart_drop_stale_locked(uint32_t now_ms) {
   }
 }
 
+/* GPS_NAV reaches the FC over CAN at the fix rate (RF_GPS_DATA_RATE_HZ, the
+ * FC's estimator wants it) but the radio keeps the station's budget: per
+ * sender and type, at most one GPS_NAV or GPS_DATA frame per
+ * RF_RADIO_GPS_PERIOD_MS goes on air
+ * (the RF board's own fixes and the FC's relayed Recovery reports are thinned
+ * separately, so neither starves the other). Both are unreliable and
+ * latest-value streams: a thinned frame is simply not sent. Frames whose type
+ * is not visible (side-transport, compact) are never thinned. */
+#ifndef RF_RADIO_GPS_PERIOD_MS
+#define RF_RADIO_GPS_PERIOD_MS 1000U
+#endif
+#define RADIO_GPS_PERIOD_SLACK_MS 50U
+#define RADIO_GPS_FLOWS 4U
+static struct { uint32_t flow_id; uint32_t sent_ms; uint8_t used; } g_radio_gps_flows[RADIO_GPS_FLOWS];
+volatile uint32_t g_radio_gps_thinned __attribute__((used)) = 0U;
+
+static __attribute__((unused)) uint8_t radio_gps_thin(const uint8_t *data, uint16_t len, uint32_t flow_id, uint32_t now_ms) {
+  uint64_t data_type = 0ULL;
+  if (!data || len < RADIO_UART_FRAME_HEADER_SIZE ||
+      data[0] != RADIO_UART_FRAME_SYNC_0 || data[1] != RADIO_UART_FRAME_SYNC_1) {
+    return 0U;
+  }
+  const uint16_t payload_len = (uint16_t)data[2] | ((uint16_t)data[3] << 8U);
+  if (payload_len == 0U || (uint16_t)(payload_len + RADIO_UART_FRAME_HEADER_SIZE) > len ||
+      radio_uart_flow_id_from_payload(&data[RADIO_UART_FRAME_HEADER_SIZE], payload_len,
+                                      &data_type) == RADIO_UART_SCHED_FALLBACK_FLOW ||
+      (data_type != (uint64_t)SEDS_DT_GPS_DATA && data_type != (uint64_t)SEDS_DT_GPS_NAV)) {
+    return 0U;
+  }
+  uint32_t slot = RADIO_GPS_FLOWS, oldest = 0U;
+  for (uint32_t i = 0U; i < RADIO_GPS_FLOWS; ++i) {
+    if (g_radio_gps_flows[i].used && g_radio_gps_flows[i].flow_id == flow_id) { slot = i; break; }
+    if (!g_radio_gps_flows[i].used) { if (slot == RADIO_GPS_FLOWS) slot = i; continue; }
+    if ((uint32_t)(now_ms - g_radio_gps_flows[i].sent_ms) >
+        (uint32_t)(now_ms - g_radio_gps_flows[oldest].sent_ms)) oldest = i;
+  }
+  if (slot == RADIO_GPS_FLOWS) slot = oldest;
+  if (g_radio_gps_flows[slot].used && g_radio_gps_flows[slot].flow_id == flow_id &&
+      (uint32_t)(now_ms - g_radio_gps_flows[slot].sent_ms) + RADIO_GPS_PERIOD_SLACK_MS <
+          RF_RADIO_GPS_PERIOD_MS) {
+    g_radio_gps_thinned++;
+    return 1U;
+  }
+  g_radio_gps_flows[slot].flow_id = flow_id;
+  g_radio_gps_flows[slot].sent_ms = now_ms;
+  g_radio_gps_flows[slot].used = 1U;
+  return 0U;
+}
+
 static HAL_StatusTypeDef radio_uart_enqueue_frame(const uint8_t *data, uint16_t len,
                                                   int16_t priority_override) {
   uint32_t flow_id;
@@ -892,6 +941,11 @@ static HAL_StatusTypeDef radio_uart_enqueue_frame(const uint8_t *data, uint16_t 
     }
   }
   if (radio_uart_lock_tx_queue() != HAL_OK) return HAL_ERROR;
+
+  if (priority_override < 0 && radio_gps_thin(data, len, flow_id, radio_now_ms())) {
+    radio_uart_unlock_tx_queue();
+    return HAL_OK;
+  }
 
   radio_uart_drop_stale_locked(radio_now_ms());
 

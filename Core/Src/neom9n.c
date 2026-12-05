@@ -49,15 +49,26 @@ uint64_t get_datetime_data(const NEOM9N_t *packet) {
 
 
 /**
- * @brief Pack GPS position data as binary
- * 
- * Format: Pack as little-endian floats
- * Total: 12 bytes
+ * @brief Pack GPS_NAV (11 little-endian float32)
+ *
+ * lat, lon (deg), alt_msl (m), vel_n, vel_e, vel_d (m/s, NED), h_acc, v_acc
+ * (m), s_acc (m/s), fix_type, num_sv. Under NMEA (no NAV-PVT) the receiver
+ * reports no velocity or accuracy: accuracies -1, velocities 0, fix_type 3.
  */
-void pack_gps_data(const NEOM9N_t *packet, float *buffer) {
+void pack_gps_data(const NEOM9N_t *packet, float buffer[GPS_NAV_COUNT]) {
+    const bool pvt = packet->pvt_seen &&
+        (uint32_t)(HAL_GetTick() - packet->last_pvt_tick) <= GPS_PVT_FRESH_MS;
     buffer[0] = packet->lat;
     buffer[1] = packet->lon;
     buffer[2] = packet->altitude_msl;
+    buffer[3] = pvt ? packet->vel_n : 0.0f;
+    buffer[4] = pvt ? packet->vel_e : 0.0f;
+    buffer[5] = pvt ? packet->vel_d : 0.0f;
+    buffer[6] = pvt ? packet->h_acc : -1.0f;
+    buffer[7] = pvt ? packet->v_acc : -1.0f;
+    buffer[8] = pvt ? packet->s_acc : -1.0f;
+    buffer[9] = pvt ? (float)packet->fix_type : (packet->valid_fix ? 3.0f : 0.0f);
+    buffer[10] = (float)packet->num_satellites;
 }
 
 
@@ -416,6 +427,11 @@ NEOM9N_status_t read_nmea_gga(NEOM9N_t *packet, uint32_t max_wait) {
     if (status == NEOM9N_OK) {
         packet->altitude_msl = parse_float(packet->field_buffer);
     }
+    if (packet->valid_fix) {
+        /* A GGA fix is a position update to publish (RMC has no altitude). */
+        packet->new_fix = true;
+        packet->fix_tick = HAL_GetTick();
+    }
     
     return NEOM9N_OK;
 }
@@ -484,6 +500,121 @@ NEOM9N_status_t read_nmea_rmc(NEOM9N_t *packet, uint32_t max_wait) {
     return NEOM9N_OK;
 }
 
+static uint32_t ubx_u32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int32_t ubx_i32(const uint8_t *p) {
+    return (int32_t)ubx_u32(p);
+}
+
+/* Read len bytes in chunks of the 0xFF transmit buffer. */
+static NEOM9N_status_t gps_read_bytes(NEOM9N_t *packet, uint8_t *out, uint16_t len, uint32_t timeout) {
+    while (len != 0U) {
+        const uint16_t n = len > NMEA_MAX_SENTENCE_LENGTH ? NMEA_MAX_SENTENCE_LENGTH : len;
+        if (HAL_SPI_TransmitReceive(packet->hspi, GLOBAL_HIGH_TX, out, n, timeout) != HAL_OK) {
+            return NEOM9N_SPI_ERR;
+        }
+        out += n;
+        len = (uint16_t)(len - n);
+    }
+    return NEOM9N_OK;
+}
+
+/**
+ * @brief Apply one UBX NAV-PVT payload (92 bytes, u-blox M9 layout)
+ *
+ * A fix is gnssFixOK with fixType 2D, 3D or GNSS+DR (2D: altitude held; the
+ * fix_type tells consumers). Date and time count only when validDate and
+ * validTime are set (otherwise the year is cleared so gps_datetime_valid()
+ * refuses it). Milliseconds come from iTOW, which is aligned to the second.
+ * @return true when the payload was applied
+ */
+bool gps_parse_nav_pvt(NEOM9N_t *packet, const uint8_t *p, uint16_t len) {
+    if (packet == NULL || p == NULL || len != UBX_NAV_PVT_LEN) {
+        return false;
+    }
+    const uint8_t valid = p[11];
+    const uint8_t fix_type = p[20];
+    const bool fix_ok = (p[21] & 0x01U) != 0U;
+    const bool fix = fix_ok && fix_type >= 2U && fix_type <= 4U;
+    const uint32_t now = HAL_GetTick();
+
+    packet->fix_type = fix ? fix_type : 0U;
+    packet->num_satellites = p[23];
+    packet->last_satellite_update_tick = now;
+    packet->valid_fix = fix;
+    if ((valid & 0x03U) == 0x03U) {
+        const uint16_t year = (uint16_t)(p[4] | (p[5] << 8));
+        packet->year = (year >= 2000U && year < 2100U) ? (uint8_t)(year - 2000U) : 0U;
+        packet->month = p[6];
+        packet->day = p[7];
+        packet->hours = p[8];
+        packet->minutes = p[9];
+        packet->seconds = p[10];
+        packet->milliseconds = (uint16_t)(ubx_u32(&p[0]) % 1000U);
+    } else {
+        packet->year = 0U;
+    }
+    if (fix) {
+        packet->lon = (float)((double)ubx_i32(&p[24]) * 1e-7);
+        packet->lat = (float)((double)ubx_i32(&p[28]) * 1e-7);
+        packet->altitude_msl = (float)ubx_i32(&p[36]) * 1e-3f;
+        packet->h_acc = (float)ubx_u32(&p[40]) * 1e-3f;
+        packet->v_acc = (float)ubx_u32(&p[44]) * 1e-3f;
+        packet->vel_n = (float)ubx_i32(&p[48]) * 1e-3f;
+        packet->vel_e = (float)ubx_i32(&p[52]) * 1e-3f;
+        packet->vel_d = (float)ubx_i32(&p[56]) * 1e-3f;
+        packet->s_acc = (float)ubx_u32(&p[68]) * 1e-3f;
+        packet->new_fix = true;
+        packet->fix_tick = now;
+    }
+    packet->pvt_seen = true;
+    packet->last_pvt_tick = now;
+    return true;
+}
+
+/**
+ * @brief Read one UBX frame after its first sync byte (0xB5)
+ *
+ * NAV-PVT is checked (Fletcher-8) and applied; any other frame is skipped
+ * whole, so its payload cannot be mistaken for the start of a sentence.
+ */
+NEOM9N_status_t read_ubx_frame(NEOM9N_t *packet, uint32_t max_wait) {
+    uint8_t head[5];
+    NEOM9N_status_t st = gps_read_bytes(packet, head, sizeof head, max_wait);
+    if (st != NEOM9N_OK) return st;
+    if (head[0] != 0x62U) return NEOM9N_PARSE_ERR;
+    const uint8_t cls = head[1], id = head[2];
+    const uint16_t len = (uint16_t)(head[3] | (head[4] << 8));
+    if (len > UBX_MAX_SKIP_LEN) return NEOM9N_PARSE_ERR;
+
+    if (cls == UBX_CLASS_NAV && id == UBX_NAV_PVT && len == UBX_NAV_PVT_LEN) {
+        uint8_t body[UBX_NAV_PVT_LEN + 2U];
+        st = gps_read_bytes(packet, body, sizeof body, max_wait);
+        if (st != NEOM9N_OK) return st;
+        uint8_t ck_a = 0U, ck_b = 0U;
+        for (unsigned i = 1U; i < sizeof head; ++i) { ck_a += head[i]; ck_b += ck_a; }
+        for (unsigned i = 0U; i < UBX_NAV_PVT_LEN; ++i) { ck_a += body[i]; ck_b += ck_a; }
+        if (ck_a != body[UBX_NAV_PVT_LEN] || ck_b != body[UBX_NAV_PVT_LEN + 1U]) {
+            return NEOM9N_PARSE_ERR;
+        }
+        return gps_parse_nav_pvt(packet, body, UBX_NAV_PVT_LEN) ? NEOM9N_OK : NEOM9N_PARSE_ERR;
+    }
+
+    /* Not ours (an ACK, another message): skip payload and checksum. */
+    uint8_t sink[16];
+    uint32_t left = (uint32_t)len + 2U;
+    while (left != 0U) {
+        const uint16_t n = left > sizeof sink ? (uint16_t)sizeof sink : (uint16_t)left;
+        st = gps_read_bytes(packet, sink, n, max_wait);
+        if (st != NEOM9N_OK) return st;
+        left -= n;
+    }
+    return NEOM9N_PARSE_ERR;
+}
+
+
 /**
  * @brief Main function to receive and parse NMEA sentence
  */
@@ -504,8 +635,22 @@ NEOM9N_status_t receive_nmea(NEOM9N_t *packet, uint32_t max_wait, uint32_t max_i
             packet->byte_seen = true;
             packet->last_byte_tick = HAL_GetTick();
         }
-        if (byte == '$') break;
+        if (byte == '$' || byte == 0xB5U) break;
         ignores++;
+    }
+
+    if (byte == 0xB5U) {
+        NEOM9N_status_t ubx = read_ubx_frame(packet, max_wait);
+        if (ubx == NEOM9N_OK) {
+            packet->last_update_tick = HAL_GetTick();
+            packet->last_byte_tick = packet->last_update_tick;
+            if (packet->valid_fix) {
+                packet->fix_seen = true;
+                packet->last_fix_tick = packet->last_update_tick;
+            }
+        }
+        NEOGPS_CS_HIGH();
+        return ubx;
     }
     
     if (byte != '$') {
@@ -531,6 +676,17 @@ NEOM9N_status_t receive_nmea(NEOM9N_t *packet, uint32_t max_wait, uint32_t max_i
         return NEOM9N_PARSE_ERR;
     }
     
+    /* NAV-PVT carries everything NMEA does and more. A partly applied
+     * configuration can leave NMEA on as well: while NAV-PVT flows, the
+     * sentences are read past (resync finds the next frame) and not applied,
+     * so a GGA cannot overwrite a NAV-PVT fix. */
+    if (packet->pvt_seen &&
+        (uint32_t)(HAL_GetTick() - packet->last_pvt_tick) <= GPS_PVT_FRESH_MS) {
+        packet->last_byte_tick = HAL_GetTick();
+        NEOGPS_CS_HIGH();
+        return NEOM9N_OK;
+    }
+
     // Parse based on sentence type
     NEOM9N_status_t result;
     switch (sentence_type) {

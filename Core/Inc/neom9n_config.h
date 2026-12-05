@@ -41,6 +41,7 @@
 
 // SPI Interface 
 #define CFG_SPI_ENABLED             0x10640006
+#define CFG_SPIOUTPROT_UBX          0x107a0001
 #define CFG_SPIOUTPROT_NMEA         0x107a0002
 
 // NMEA Message Output Rates on SPI 
@@ -51,6 +52,7 @@
 #define CFG_MSGOUT_NMEA_ID_GSV_SPI  0x209100c8
 #define CFG_MSGOUT_NMEA_ID_VTG_SPI  0x209100b4
 #define CFG_MSGOUT_NMEA_ID_GNS_SPI  0x209100b9
+#define CFG_MSGOUT_UBX_NAV_PVT_SPI  0x2091000a
 
 // Dynamic model values 
 typedef enum {
@@ -71,6 +73,7 @@ typedef struct {
     bool enable_gga;                    // GGA has: time, lat, lon, alt
     bool enable_rmc;                    // RMC has: time, lat, lon, date (no alt)
     bool enable_gns;                    // GNS has: time, lat, lon
+    bool enable_nav_pvt;                // UBX NAV-PVT: all of the above + velocity, accuracy
     uint8_t layers;                     // Which layers to write to
 } gps_config_t;
 

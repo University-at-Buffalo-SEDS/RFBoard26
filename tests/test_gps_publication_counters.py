@@ -18,6 +18,7 @@ class GpsPublicationCounterTests(unittest.TestCase):
 #include <stdint.h>
 #define TELEMETRY_ENABLED 1
 #define SEDS_DT_GPS_DATA 0x1234U
+#define SEDS_DT_GPS_NAV 0x5678U
 typedef uint32_t SedsDataType;
 typedef int SedsResult;
 enum { SEDS_OK=0,SEDS_ERR=-1,SEDS_BAD_ARG=-2,SEDS_IO=-3 };

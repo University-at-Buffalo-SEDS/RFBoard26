@@ -108,6 +108,20 @@ volatile uint8_t g_neom9n_has_fix = 0U;
 static ULONG neom9n_thread_stack[NEOM9N_THREAD_STACK_SIZE / sizeof(ULONG)];
 #define GPS_LINK_WARNING_INTERVAL_MS (5ULL * 60ULL * 1000ULL)
 #define GPS_SATELLITE_STALE_MS 5000UL
+/* GPS_NAV goes out with each new fix up to this rate (the receiver runs at
+ * 4 Hz) for the FC over CAN; the radio thins it to 1 Hz per sender
+ * (radio_gps_thin), so the station's radio budget stays as with GPS_DATA. */
+#ifndef RF_GPS_DATA_RATE_HZ
+#define RF_GPS_DATA_RATE_HZ 4U
+#endif
+#if RF_GPS_DATA_RATE_HZ < 1 || RF_GPS_DATA_RATE_HZ > 25
+#error "RF_GPS_DATA_RATE_HZ must be 1..25"
+#endif
+#define GPS_DATA_PERIOD_SLACK_MS 25ULL
+static inline uint64_t gps_data_period_ms(void) {
+    return (1000ULL + RF_GPS_DATA_RATE_HZ / 2ULL) / RF_GPS_DATA_RATE_HZ;
+}
+
 #define GPS_ERROR_LOG_INTERVAL_MS (5ULL * 60ULL * 1000ULL)
 #define GPS_CONSECUTIVE_ERROR_THRESHOLD 20U
 #define GPS_SPI_RECOVERY_ERROR_THRESHOLD 3U
@@ -295,7 +309,7 @@ void neom9n_thread_entry(ULONG initial_input)
     /* RAM only config - Needs to be set each time but is safer */
     if (gps_config(&hspi1, 3000)) {
 #if PRODUCTION_MODE || GPS_TEST_MODE
-        const char flashed_txt[] = "GPS configured: GGA+RMC enabled -> others disabled";
+        const char flashed_txt[] = "GPS configured: NAV-PVT 4 Hz, NMEA off";
 #endif
         #if GPS_TEST_MODE
             printf("%s\r\n", flashed_txt);
@@ -319,7 +333,7 @@ void neom9n_thread_entry(ULONG initial_input)
 
     // Binary buffers for telemetry
 #if PRODUCTION_MODE || GPS_TEST_MODE
-    float gps_data_buffer[3]; // 3 floats (lat, lon, alt)
+    float gps_data_buffer[GPS_NAV_COUNT]; // GPS_NAV: position, velocity, accuracy, fix
 #endif
 
     // GPS time in milliseconds since UNIX epoch
@@ -365,8 +379,9 @@ void neom9n_thread_entry(ULONG initial_input)
 
             // Emit a fixed GPS position payload occasionally
             if (now_local_ms >= next_gps_data_log_ms) {
-                float fake[3] = {TELEMETRY_TEST_LAT, TELEMETRY_TEST_LON, TELEMETRY_TEST_ALT_M};
-                if (log_telemetry_asynchronous(SEDS_DT_GPS_DATA, fake, 3, sizeof(float)) == SEDS_OK) {
+                float fake[GPS_NAV_COUNT] = {TELEMETRY_TEST_LAT, TELEMETRY_TEST_LON, TELEMETRY_TEST_ALT_M,
+                                              0.0f, 0.0f, 0.0f, 2.5f, 4.0f, 0.3f, 3.0f, 12.0f};
+                if (log_telemetry_asynchronous(SEDS_DT_GPS_NAV, fake, GPS_NAV_COUNT, sizeof(float)) == SEDS_OK) {
                     next_gps_data_log_ms = now_local_ms + rf_telemetry_period_ms();
                 }
                 printf("GPS TEST MODE: emitted fake GPS data\r\n");
@@ -422,18 +437,25 @@ void neom9n_thread_entry(ULONG initial_input)
 #endif
                 }
 
-                /* Pack and send GPS position data (lat, lon, alt) */
+                /* Pack and send the fix (GPS_NAV: position, velocity, accuracy) */
 #if PRODUCTION_MODE || GPS_TEST_MODE
                 pack_gps_data(&gps_packet, gps_data_buffer);
-                const bool gps_data_log_due = (local_ms >= next_gps_data_log_ms);
+                /* Each new fix (NAV-PVT, or a GGA under NMEA), at most
+                 * RF_GPS_DATA_RATE_HZ; the slack keeps a 4 Hz receiver from
+                 * aliasing against a 250 ms period. */
+                const bool gps_data_log_due = gps_packet.new_fix &&
+                    (local_ms + GPS_DATA_PERIOD_SLACK_MS >= next_gps_data_log_ms);
 #endif
 #if PRODUCTION_MODE
                 if (gps_data_log_due) {
-                    if (log_telemetry_asynchronous(SEDS_DT_GPS_DATA,
-                                                   gps_data_buffer,
-                                                   3,
-                                                   sizeof(float)) == SEDS_OK) {
-                        next_gps_data_log_ms = local_ms + rf_telemetry_period_ms();
+                    const uint32_t fix_age_ms = (uint32_t)(HAL_GetTick() - gps_packet.fix_tick);
+                    if (log_telemetry_asynchronous_aged(SEDS_DT_GPS_NAV,
+                                                        gps_data_buffer,
+                                                        GPS_NAV_COUNT,
+                                                        sizeof(float),
+                                                        fix_age_ms) == SEDS_OK) {
+                        next_gps_data_log_ms = local_ms + gps_data_period_ms();
+                        gps_packet.new_fix = false;
                     }
                 }
 #endif
@@ -445,6 +467,8 @@ void neom9n_thread_entry(ULONG initial_input)
 
 #if GPS_TEST_MODE
                 if (gps_data_log_due) {
+                next_gps_data_log_ms = local_ms + gps_data_period_ms();
+                gps_packet.new_fix = false;
                 /** 
                  * Print GPS data using fixed-point formatting because floating
                  * point printf (%f) is disabled. Lat/lon use 6 fractional
