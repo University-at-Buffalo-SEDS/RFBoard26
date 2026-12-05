@@ -16,3 +16,6 @@ third_party/embedded-crc32fast/Cargo.lock
 
 # LaunchCore host-tool venv (cmake/launchcore_signing.py)
 .venv/
+
+# Persistent dependency source cache (SEDSnet, LaunchCore); see cmake/sedsnet_source.cmake
+/.deps/
