@@ -48,24 +48,21 @@ static uint16_t frame(uint8_t *f, uint32_t type, uint32_t source) {
   f[0] = 0xA5; f[1] = 0x5A; f[2] = (uint8_t)(n - 4); f[3] = (uint8_t)((n - 4) >> 8);
   return n;
 }
-static uint32_t flow(const uint8_t *f, uint16_t n) {
-  uint64_t t; return radio_uart_flow_id_from_payload(f + 4, n - 4U, &t);
-}
 int main(void) {
   uint8_t rf[64], fc[64], imu[64]; uint16_t nr = frame(rf, 100, 0x1111), nf = frame(fc, 100, 0x2222),
       ni = frame(imu, 101, 0x1111);
   unsigned rf_sent = 0, fc_sent = 0, imu_sent = 0;
   /* 10 s: RF fixes at 4 Hz, FC reports at 2 Hz, IMU at 4 Hz. */
   for (uint32_t t = 1000; t < 11000; t += 250) {
-    if (!radio_gps_thin(rf, nr, flow(rf, nr), t)) ++rf_sent;
-    if (t % 500 == 0 && !radio_gps_thin(fc, nf, flow(fc, nf), t)) ++fc_sent;
-    if (!radio_gps_thin(imu, ni, flow(imu, ni), t)) ++imu_sent;
+    if (!radio_gps_thin(rf, nr, t)) ++rf_sent;
+    if (t % 500 == 0 && !radio_gps_thin(fc, nf, t)) ++fc_sent;
+    if (!radio_gps_thin(imu, ni, t)) ++imu_sent;
   }
   assert(rf_sent == 10 && fc_sent == 10 && imu_sent == 40);
   assert(g_radio_gps_thinned == 30 + 10);
   /* A side-transport frame (type not visible) is never thinned. */
   uint8_t side[8] = {0xA5, 0x5A, 4, 0, 0x60, 1, 2, 3};
-  for (int i = 0; i < 5; ++i) assert(!radio_gps_thin(side, 8, 99, 20000));
+  for (int i = 0; i < 5; ++i) assert(!radio_gps_thin(side, 8, 20000));
   return 0;
 }
 '''

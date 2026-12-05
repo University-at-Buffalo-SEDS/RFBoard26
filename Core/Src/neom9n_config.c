@@ -71,6 +71,26 @@ void ubx_calculate_checksum(const uint8_t *data, uint16_t len, uint8_t *ck_a, ui
     }
 }
 
+/* An ACK/NAK the receiver already clocked out during the send's trailing
+ * read (a receiver that answers within those bytes, as the firmware
+ * simulator's does): ubx_wait_for_ack takes it instead of waiting. */
+static struct { bool seen, ack; uint8_t cls, id; } ubx_early_ack;
+
+static void ubx_note_early_ack(const uint8_t *rx, uint16_t len, uint8_t cls, uint8_t id)
+{
+    ubx_early_ack.seen = false;
+    for (uint16_t i = 0; i + 8U <= len; ++i) {
+        if (rx[i] == UBX_SYNC1 && rx[i + 1] == UBX_SYNC2 && rx[i + 2] == UBX_CLASS_ACK &&
+            rx[i + 4] == 0x02U && rx[i + 5] == 0x00U && rx[i + 6] == cls && rx[i + 7] == id) {
+            ubx_early_ack.seen = true;
+            ubx_early_ack.ack = rx[i + 3] == UBX_ACK_ACK;
+            ubx_early_ack.cls = cls;
+            ubx_early_ack.id = id;
+            return;
+        }
+    }
+}
+
 /**
  * @brief Send UBX message over SPI
  */
@@ -107,6 +127,11 @@ bool ubx_send_message(SPI_HandleTypeDef *hspi, uint8_t msg_class, uint8_t msg_id
     HAL_StatusTypeDef status = HAL_SPI_TransmitReceive(hspi, ubx_tx_buffer, ubx_rx_buffer, idx + 50, timeout_ms);
     
     NEOGPS_CS_HIGH();
+
+    /* The trailing 50 bytes are read too: a receiver that answers quickly
+     * puts its ACK there, where ubx_wait_for_ack would never see it. */
+    if (status == HAL_OK) ubx_note_early_ack(ubx_rx_buffer, (uint16_t)(idx + 50U), msg_class, msg_id);
+    else ubx_early_ack.seen = false;
     
     return (status == HAL_OK);
 }
@@ -119,6 +144,11 @@ bool ubx_wait_for_ack(SPI_HandleTypeDef *hspi, uint8_t msg_class, uint8_t msg_id
     uint32_t start_tick = HAL_GetTick();
     uint8_t state = 0;
     uint8_t ack_class = 0, ack_id = 0, ack_msg_class = 0, ack_msg_id = 0;
+
+    if (ubx_early_ack.seen && ubx_early_ack.cls == msg_class && ubx_early_ack.id == msg_id) {
+        ubx_early_ack.seen = false;
+        return ubx_early_ack.ack;  /* already answered during the send */
+    }
     
     NEOGPS_CS_LOW();
     

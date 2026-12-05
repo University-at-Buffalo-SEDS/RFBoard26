@@ -880,16 +880,17 @@ static void radio_uart_drop_stale_locked(uint32_t now_ms) {
 static struct { uint32_t flow_id; uint32_t sent_ms; uint8_t used; } g_radio_gps_flows[RADIO_GPS_FLOWS];
 volatile uint32_t g_radio_gps_thinned __attribute__((used)) = 0U;
 
-static __attribute__((unused)) uint8_t radio_gps_thin(const uint8_t *data, uint16_t len, uint32_t flow_id, uint32_t now_ms) {
+static __attribute__((unused)) uint8_t radio_gps_thin(const uint8_t *data, uint16_t len, uint32_t now_ms) {
   uint64_t data_type = 0ULL;
+  uint32_t flow_id = RADIO_UART_SCHED_FALLBACK_FLOW;
   if (!data || len < RADIO_UART_FRAME_HEADER_SIZE ||
       data[0] != RADIO_UART_FRAME_SYNC_0 || data[1] != RADIO_UART_FRAME_SYNC_1) {
     return 0U;
   }
   const uint16_t payload_len = (uint16_t)data[2] | ((uint16_t)data[3] << 8U);
   if (payload_len == 0U || (uint16_t)(payload_len + RADIO_UART_FRAME_HEADER_SIZE) > len ||
-      radio_uart_flow_id_from_payload(&data[RADIO_UART_FRAME_HEADER_SIZE], payload_len,
-                                      &data_type) == RADIO_UART_SCHED_FALLBACK_FLOW ||
+      (flow_id = radio_uart_flow_id_from_payload(&data[RADIO_UART_FRAME_HEADER_SIZE], payload_len,
+                                                 &data_type)) == RADIO_UART_SCHED_FALLBACK_FLOW ||
       (data_type != (uint64_t)SEDS_DT_GPS_DATA && data_type != (uint64_t)SEDS_DT_GPS_NAV)) {
     return 0U;
   }
@@ -942,7 +943,7 @@ static HAL_StatusTypeDef radio_uart_enqueue_frame(const uint8_t *data, uint16_t 
   }
   if (radio_uart_lock_tx_queue() != HAL_OK) return HAL_ERROR;
 
-  if (priority_override < 0 && radio_gps_thin(data, len, flow_id, radio_now_ms())) {
+  if (priority_override < 0 && radio_gps_thin(data, len, radio_now_ms())) {
     radio_uart_unlock_tx_queue();
     return HAL_OK;
   }
@@ -1040,6 +1041,13 @@ static HAL_StatusTypeDef radio_uart_enqueue_sedsnet_parts(
   uint8_t *const data = &g_tx_queue_bytes[g_tx_queue_bytes_used];
   memcpy(data, head, head_len);
   if (body_len != 0U) memcpy(data + head_len, body, body_len);
+  /* SEDSnet telemetry enters here (radio_uart_send_bytes_priority), not
+   * through radio_uart_enqueue_frame: thin GPS on air here too. The bytes
+   * are not yet owned by the queue, so a thinned frame is simply dropped. */
+  if (radio_gps_thin(data, len, radio_now_ms())) {
+    radio_uart_unlock_tx_queue();
+    return HAL_OK;
+  }
 #if !RFBOARD_LORA_SCHEDULER
   /* Refuse an exact independent retry while its original bytes remain owned
    * by this queue or DMA. SEDSnet retains refused work; HAL_OK here would
