@@ -44,6 +44,10 @@ class TelemetryStackBudgetTests(unittest.TestCase):
         # The admission helper(s) between the queue lock and send.
         start = source.index('/* Accepted frames retain owned storage until DMA.')
         admission = source[start:source.index('/* Only canonical packets', start)]
+        # GPS thinning runs on the send path, so its frame counts too.
+        gps_start = source.index('#ifndef RF_RADIO_GPS_PERIOD_MS')
+        gps_thin = _function(source[gps_start:], 'static __attribute__((unused)) uint8_t radio_gps_thin(')
+        gps_thin = source[gps_start:source.index('static __attribute__((unused)) uint8_t radio_gps_thin(')] + gps_thin
         unit = r'''
 #include <stddef.h>
 #include <stdint.h>
@@ -85,7 +89,10 @@ uint32_t radio_now_ms(void);
 void radio_uart_note_queue_depth_locked(void);
 uint8_t radio_uart_tx_ready(void);
 uint8_t radio_e22_ready_for_uart(void);
-''' + admission + send
+#define SEDS_DT_GPS_DATA 1U
+#define SEDS_DT_GPS_NAV 2U
+uint32_t radio_uart_flow_id_from_payload(const uint8_t *payload, size_t len, uint64_t *data_type);
+''' + gps_thin + admission + send
         with tempfile.TemporaryDirectory() as tmp:
             obj = Path(tmp) / 'radio_tx.o'
             subprocess.run(['arm-none-eabi-gcc', '-mthumb', '-mcpu=cortex-m4', '-mfpu=fpv4-sp-d16',
