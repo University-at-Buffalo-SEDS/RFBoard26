@@ -16,7 +16,7 @@ the whole attempt):
 | Step | Key | Value |
 |------|-----|-------|
 | dynamic model | CFG-NAVSPG-DYNMODEL | 8, Airborne <4g |
-| measurement rate | CFG-RATE-MEAS / NAV | 250 ms (4 Hz), 1 |
+| measurement rate | CFG-RATE-MEAS / NAV | 100 ms (10 Hz), 1 |
 | UBX out on SPI | CFG-SPIOUTPROT-UBX | 1 |
 | NAV-PVT on SPI | CFG-MSGOUT-UBX_NAV_PVT_SPI | 1 |
 | NMEA GGA/RMC/GNS/GLL/GSA/GSV/VTG on SPI | CFG-MSGOUT-NMEA_ID_*_SPI | 0 |
@@ -93,7 +93,8 @@ so the RF board and FC can be flashed in either order.
 A type goes to every endpoint in its schema, and SEDSnet cannot limit one send to the FC. So the radio
 transmit path thins GPS instead (`radio_gps_thin`, `Core/Src/radio.c`): **per sender and type, at most
 one GPS_NAV or GPS_DATA frame per `RF_RADIO_GPS_PERIOD_MS` (1000 ms) goes on air**. CAN to the FC carries
-every fix (4 Hz). The station therefore gets the RF board's GPS at 1 Hz as before; the payload grew
+every fix (10 Hz; the GPS thread polls the receiver every 25 ms, so a fix waits at most that long before
+it is read and stamped). The station therefore gets the RF board's GPS at 1 Hz as before; the payload grew
 from 12 to 44 bytes (about +32 B/s, ~0.3 kbit/s of the 30 kbit/s budget in `rfd900-air-budget.md`).
 
 * The RF board's own fixes and the FC's Recovery reports relayed through this board are separate
@@ -131,7 +132,7 @@ state machine that decides the phase and fires the parachutes from those estimat
 ```
 IMU (gyro+accel) ─┐                      ┌─ Ascent EKF  (Armed → Apogee) ─┐
 Barometer 25 Hz ──┼─► plausibility ─────►┤        switch at Apogee        ├─► 8-step history ─► state machine ─► drogue / main
-GPS_NAV 4 Hz ─────┘   (gates, silence)   └─ Descent KF  (Apogee → end) ───┘                   (+ vigilant, backup timer, break-up)
+GPS_NAV 10 Hz ────┘   (gates, silence)   └─ Descent KF  (Apogee → end) ───┘                   (+ vigilant, backup timer, break-up)
 ```
 
 **Scheduling.** Ascent: each IMU pair runs the filter's predict, the next barometer sample (every 40 ms)
@@ -151,6 +152,7 @@ as a quaternion: the starting attitude for integrating the gyros. Launch runs `a
   `q ← q + ½·dt·Ω(ω)·q`, renormalized; rotate the body acceleration into the vertical with the attitude's
   third rotation row, `a_vert = r13·ax + r23·ay + r33·az`; then `h ← h + dt·v`,
   `v ← v + dt·(a_vert − b_az − g)`; covariance `P ← F·P·Fᵀ + Q` with F the identity plus `F[h][v] = dt`.
+* **GPS velocity** (Coast only, below 100 m/s): see [GPS velocity in the FC filters](#gps-velocity-in-the-fc-filters).
 * **Update** (per barometer sample): scalar, `y = h_baro − h`, `K = P·Hᵀ/(H·P·Hᵀ + R)`, H = [1 0 0 0 0 0],
   `x ← x + K·y`, `P ← (I − K·H)·P`. Velocity is corrected through the h–v covariance the dt term builds.
 * **Tuning:** Q = 0.01 (h), 0.01 (v), 1e-7 (b_az), 1e-10 (gyro biases) per step; R_baro = 0.1 m²
@@ -183,6 +185,8 @@ values, and the IMU is turned off for the rest of the flight.
     2 s, v_acc ≤ 100 m (unknown passes);
   * neither: hold the prediction, descending from the last trustworthy altitude at a conservatively fast
     rate (`deploy_backup.h`).
+  * GPS vertical velocity (vel_d), every new fix down to 60 m under the main: see
+    [GPS velocity in the FC filters](#gps-velocity-in-the-fc-filters).
 * **Tuning:** Q = 0.001 (offsets), 0.01 (h), 0.01 (v) per step; initial P 0.01 / 1 / 1.
 * **What it amounts to:** velocity changes only as altitude innovations accumulate, so it **lags real
   changes in descent rate by about a second**: at apogee and when the main opens (charts below).
@@ -294,35 +298,94 @@ The simulation found three problems, all fixed:
 3. The FC's `GPS_DELAY_MS` was 200 ms, shorter than any fix interval, so "delayed GPS" fired almost
    continuously; it is now 2 s (the estimator's GPS freshness).
 
-## Next: GPS in the flight filter (not done)
+## GPS velocity in the FC filters
 
-**Would GPS help apogee detection?** Not as the trigger. In the replays the ascent filter already enters
-Apogee within 0.2 s of true apogee; the delay to the drogue (1.34 s) is the −4.25 m/s threshold (0.44 s)
-plus the descent filter's velocity lag (0.78 s), which is a filter fix, not a sensor gap. GPS NAV-PVT is
-4 Hz, arrives 100-300 ms late over CAN, and may drop out in boost. Where it helps:
+GPS_NAV's vertical velocity (vel_d, weighted by the reported s_acc) is a measurement for both FC filters
+(`FlightComputer26`: `gps_velocity_update` in `Core/Src/estimator_thread.c`, the scalar update in
+`Core/Src/kalman.c`, tuning `GPS_VEL_*` in `Core/Inc/fcconfig.h`). It is the only direct velocity the
+descent filter has, and the receiver is at its best where the rocket is slow.
 
-* **Ascent:** bounding the barometer's Mach/port error (the filter follows it, up to 59 m in the stress
-  flight) and making the accelerometer bias observable. This is the main value.
-* **Around apogee and in descent:** the rocket is slow, so vel_d is accurate there. As a velocity
-  measurement in the descent filter it removes most of the lag at apogee and main opening, and it is
-  the best velocity source when the barometer is out.
-* **As a cross-check:** vel_d agreeing that the rocket is falling can confirm Descent; it must never
-  fire a deployment on its own.
+* **Where:** descent, every new fix from Apogee down to 60 m under the main (not on the final approach or
+  the ground: Landed wants a resting vehicle, and a receiver's error there buys nothing); ascent, only in
+  Coast below 100 m/s, sharpening the velocity Apogee is judged on.
+* **Which fixes:** each once; fix type 3/4; s_acc reported and at most 2 m/s; the measurement sigma is
+  `max(s_acc, 0.5 m/s)`.
+* **Delay:** the fix's time is its arrival on the FC's own clock minus `GPS_VEL_LATENCY_MS` (50 ms:
+  solution-to-output, the RF board's 25 ms poll, CAN), not the network-time stamp: the stamp carries any
+  offset between the RF board's and the FC's network clocks, and in the firmware simulation such an
+  offset made fixes look older than the state history, so they were skipped. The stamp age is still
+  reported ("GPS stamp age ms", with "GPS interval") so a real flight shows the offset. The innovation is
+  taken against the filter's own velocity *at that time* (interpolated in the 8-step state history) and
+  the correction applied now, so a deployment or apogee between fix and use does not read as an error.
+* **Gate:** innovations beyond 4 sigma (and beyond 15 m/s, so a fresh filter at the handover still takes
+  GPS) are refused.
+* **Barometer cross-check:** while the barometer is trusted, the mean GPS velocity over the last second
+  must agree with the barometer's own altitude trend over the same second (least squares) within 2.5 m/s
+  plus 0.15 s times the vehicle's acceleration (timing uncertainty: near apogee, in free fall, 0.15 s is
+  1.5 m/s).
+  Ten disagreeing fixes in a row stop GPS velocity ("GPS velocity disagrees with the barometer"); twenty
+  agreeing ones restore it, each change reported with the disagreement ("GPS vel minus baro trend dm/s").
+  With the barometer out the last verdict stands.
+* **Without GPS velocity** (NMEA fallback, RF firmware before GPS_NAV, the IGT replay on the board):
+  nothing changes. `g_fc_gps_vel_used` / `g_fc_gps_vel_gated` count the fixes taken and refused.
+* **Rate:** the RF board runs the receiver at 10 Hz for this (CAN carries every fix; the radio stays at
+  1 Hz).
 
+**Host replay** (the real estimator; `IGT_GPS_VEL=<truth csv>` replays the flight-profile truth's
+vertical velocity at 10 Hz with `IGT_GPS_SACC` noise, arriving `IGT_GPS_AGE_MS` after its epoch while the
+FC assumes 50 ms, and `IGT_GPS_NOISE` / `IGT_GPS_BIAS` for a receiver worse than it reports). Five
+flights, barometer healthy and silenced from T+45 s, true fix delay 0 / 100 / 200 ms:
 
-Recommended order, each step only after the previous one is verified on recorded and simulated flights:
+| Flight | Drogue after true apogee: before → with GPS velocity | Descent velocity RMSE | Coast velocity RMSE |
+|---|---|---|---|
+| Nominal 10k | +1.34 → +0.86 / 0.94 / 1.06 s | 1.04 → 0.34…0.56 m/s | 1.16 → 1.12…1.47 m/s |
+| High wind | +1.32 → +0.88 / 1.00 / 1.08 s | 1.17 → 0.41…0.67 m/s | 0.77 → 0.80…1.32 m/s |
+| Kalman stress | +1.20 → +1.12 s | 1.32 → 0.36…0.55 m/s | 6.17 → 3.82…3.92 m/s |
+| Off-nominal (glitches) | +1.34 → +0.90 / 0.98 / 1.10 s | 2.62 → 0.43…1.90 m/s | 2.49 → 1.79…2.10 m/s |
+| Measured motor | +1.35 → +0.91 / 0.91 / 1.03 s | 1.27 → 0.41…0.66 m/s | 0.72 → 0.58…1.26 m/s |
 
-1. **Ground station first**: use GPS_NAV velocity and accuracy in the live trajectory prediction and
-   the winds-aloft estimate (no firmware risk).
-2. **Ascent filter**: add GPS vertical velocity (vel_d, weighted by s_acc), then altitude (weighted by
-   v_acc), as delayed measurements: propagate the fix to the current step using the fix age, or keep a
-   short state history and apply the update at the fix time. Innovation gate (e.g. 3 sigma) and fix
-   gating (fix_type 3/4, fresh, accuracy bounds). Never let GPS alone trigger apogee; keep the
-   barometer/IMU logic as the authority and use GPS to bound drift through the transonic region and the
-   coast.
-3. **Bias observability**: the ascent filter's transition matrix has no velocity-to-accelerometer-bias
-   term (`F` only sets `F[0][1] = dt`), so the barometer never corrects the bias states. Add
-   `F[1][2] = -dt` (velocity to b_az; state order h, v, b_az, b_gx, b_gy, b_gz) and review Q together with step 2, verified by replay.
+Main deployment and Landed are unchanged in every run. A delay the FC does not know (150 ms beyond the
+assumed 50) costs about 0.2 s of the drogue gain. The off-nominal flight's barometer freeze trips the
+cross-check (38 fixes refused), falling back to the barometer-only behaviour.
+
+**A receiver worse than it reports** (nominal flight, reporting 0.3 m/s, 100 ms delay):
+
+| Receiver | Drogue (true apogee T+36.58, before T+37.92) | Landed (before T+211.56) | Fixes used / refused |
+|---|---|---|---|
+| +3 m/s bias | T+37.84 | unchanged | 114 / 1605 |
+| −3 m/s bias | T+37.24 | unchanged | 142 / 1578 |
+| ±2 m/s bias | T+37.72 / T+37.32 | unchanged | 1720 / 0 |
+| 2 m/s noise | T+37.64 | unchanged | 1720 / 0 |
+| −3 / +4 / +6 m/s, barometer out | T+37.24 / 37.92 / 37.92 | unchanged | caught in Coast |
+
+No case fired the drogue before true apogee (Descent also needs the altitude history falling) or later
+than without GPS velocity, and none moved Landed.
+
+**Firmware simulation** (every board's real firmware; the RF board at 10 Hz, the FC with GPS velocity;
+`firmware_sim_e2e.py --mode hitl`): the FC receives GPS every ~100 ms; the cross-check never trips; the
+drogue fires 1.29 s after the barometer's apogee, against 1.48-1.53 s in the runs without usable GPS
+velocity; main and Landed as before. The gain is smaller than in the replays because the descent
+filter's constant-velocity model trails any velocity measurement by about 0.3 s in the free fall before
+the drogue (time constant of its velocity gain); see Still to do.
+
+The simulation also found a simulator fault the cross-check caught: the flight model sampled the GPS
+once a second and the simulated receiver held that sample's velocity, so velocity lagged position by up
+to a second (10 m/s in free fall) and the cross-check (correctly) refused it. The flight model now
+samples every 50 ms (`FirmwareSimulator` `GPS_SAMPLE_S`).
+
+### Still to do
+
+0. **Descent filter in the ballistic window:** between Apogee and the drogue the vehicle is in near free
+   fall; predicting with gravity there (or a larger velocity process noise in that window) would remove
+   most of the remaining ~0.3 s lag, with or without GPS. Replay before any change.
+1. **Ground station:** use GPS_NAV velocity and accuracy in the live trajectory prediction and the
+   winds-aloft estimate.
+2. **GPS altitude in the climb:** bound the barometer's Mach/port error (the filter follows it, up to
+   59 m in the stress flight) by de-weighting the barometer through the transonic region and adding GPS
+   altitude (v_acc-weighted, delay-corrected like the velocity).
+3. **Bias observability:** the ascent filter's transition matrix has no velocity-to-accelerometer-bias
+   term (`F` only sets `F[0][1] = dt`), so no measurement corrects the bias states. Add `F[1][2] = -dt`
+   (velocity to b_az; state order h, v, b_az, b_gx, b_gy, b_gz) and review Q, verified by replay.
 
 ### For the upcoming flight computer
 

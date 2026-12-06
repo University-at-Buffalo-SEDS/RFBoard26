@@ -17,7 +17,7 @@
  */
 const gps_config_t GPS_CONFIG_ROCKET_SAFE = {
     .dynamic_model = DYNMODEL_AIR4,
-    .update_rate_ms = 250,       // 4 Hz (250ms)
+    .update_rate_ms = 100,       // 10 Hz: every fix goes to the FC over CAN (the radio keeps 1 Hz)
     .enable_gga = false,         // NAV-PVT replaces GGA (left on if the config stops early)
     .enable_rmc = false,         // NAV-PVT replaces RMC
     .enable_gns = false,         // Redundant with GGA

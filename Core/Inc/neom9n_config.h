@@ -69,7 +69,7 @@ typedef enum {
 // Config struct
 typedef struct {
     gps_dynamic_model_t dynamic_model;  // AIR4
-    uint16_t update_rate_ms;            // 1000 = 1Hz, 250 = 4Hz
+    uint16_t update_rate_ms;            // 1000 = 1 Hz, 100 = 10 Hz
     bool enable_gga;                    // GGA has: time, lat, lon, alt
     bool enable_rmc;                    // RMC has: time, lat, lon, date (no alt)
     bool enable_gns;                    // GNS has: time, lat, lon

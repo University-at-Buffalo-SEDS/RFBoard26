@@ -109,15 +109,17 @@ static ULONG neom9n_thread_stack[NEOM9N_THREAD_STACK_SIZE / sizeof(ULONG)];
 #define GPS_LINK_WARNING_INTERVAL_MS (5ULL * 60ULL * 1000ULL)
 #define GPS_SATELLITE_STALE_MS 5000UL
 /* GPS_NAV goes out with each new fix up to this rate (the receiver runs at
- * 4 Hz) for the FC over CAN; the radio thins it to 1 Hz per sender
- * (radio_gps_thin), so the station's radio budget stays as with GPS_DATA. */
+ * 10 Hz) for the FC over CAN, whose filters use its velocity; the radio thins
+ * it to 1 Hz per sender (radio_gps_thin), so the station's radio budget stays
+ * as with GPS_DATA. */
 #ifndef RF_GPS_DATA_RATE_HZ
-#define RF_GPS_DATA_RATE_HZ 4U
+#define RF_GPS_DATA_RATE_HZ 10U
 #endif
 #if RF_GPS_DATA_RATE_HZ < 1 || RF_GPS_DATA_RATE_HZ > 25
 #error "RF_GPS_DATA_RATE_HZ must be 1..25"
 #endif
 #define GPS_DATA_PERIOD_SLACK_MS 25ULL
+#define GPS_POLL_PERIOD_MS 25U
 static inline uint64_t gps_data_period_ms(void) {
     return (1000ULL + RF_GPS_DATA_RATE_HZ / 2ULL) / RF_GPS_DATA_RATE_HZ;
 }
@@ -309,7 +311,7 @@ void neom9n_thread_entry(ULONG initial_input)
     /* RAM only config - Needs to be set each time but is safer */
     if (gps_config(&hspi1, 3000)) {
 #if PRODUCTION_MODE || GPS_TEST_MODE
-        const char flashed_txt[] = "GPS configured: NAV-PVT 4 Hz, NMEA off";
+        const char flashed_txt[] = "GPS configured: NAV-PVT 10 Hz, NMEA off";
 #endif
         #if GPS_TEST_MODE
             printf("%s\r\n", flashed_txt);
@@ -441,8 +443,8 @@ void neom9n_thread_entry(ULONG initial_input)
 #if PRODUCTION_MODE || GPS_TEST_MODE
                 pack_gps_data(&gps_packet, gps_data_buffer);
                 /* Each new fix (NAV-PVT, or a GGA under NMEA), at most
-                 * RF_GPS_DATA_RATE_HZ; the slack keeps a 4 Hz receiver from
-                 * aliasing against a 250 ms period. */
+                 * RF_GPS_DATA_RATE_HZ; the slack keeps the receiver's own
+                 * period from aliasing against the send period. */
                 const bool gps_data_log_due = gps_packet.new_fix &&
                     (local_ms + GPS_DATA_PERIOD_SLACK_MS >= next_gps_data_log_ms);
 #endif
@@ -584,7 +586,9 @@ void neom9n_thread_entry(ULONG initial_input)
             }
         }
         neom9n_update_stack_profile();
-        tx_thread_sleep(50);
+        /* Poll at least twice per 10 Hz epoch: a fix waits at most this long
+         * in the receiver before it is read and stamped. */
+        tx_thread_sleep(GPS_POLL_PERIOD_MS);
     }
 }
 
