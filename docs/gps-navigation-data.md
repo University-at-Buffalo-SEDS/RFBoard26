@@ -375,14 +375,15 @@ samples every 50 ms (`FirmwareSimulator` `GPS_SAMPLE_S`).
 
 ### Still to do
 
-0. **Descent filter in the ballistic window:** between Apogee and the drogue the vehicle is in near free
-   fall; predicting with gravity there (or a larger velocity process noise in that window) would remove
-   most of the remaining ~0.3 s lag, with or without GPS. Replay before any change.
+0. **Descent filter in the ballistic window:** done. The descent filter now takes the accelerometer's
+   magnitude (|f| - g) as its prediction input, with a fifth state for that input's bias; the accelerometer
+   is read after apogee (the gyro is not). Firmware simulation: the FC's velocity follows free fall within
+   0.2 m/s and the drogue fires 0.87 s after the barometer's apogee (1.29 s before). Details in
+   `docs/gps-nav-and-fc-estimator.pdf`.
 1. **Ground station:** use GPS_NAV velocity and accuracy in the live trajectory prediction and the
    winds-aloft estimate.
-2. **GPS altitude in the climb:** bound the barometer's Mach/port error (the filter follows it, up to
-   59 m in the stress flight) by de-weighting the barometer through the transonic region and adding GPS
-   altitude (v_acc-weighted, delay-corrected like the velocity).
+2. **GPS altitude in the climb:** done for the barometer-out case (Coast below 100 m/s, v_acc-weighted,
+   delay-corrected). De-weighting a working barometer through the transonic region is still open.
 3. **Bias observability:** the ascent filter's transition matrix has no velocity-to-accelerometer-bias
    term (`F` only sets `F[0][1] = dt`), so no measurement corrects the bias states. Add `F[1][2] = -dt`
    (velocity to b_az; state order h, v, b_az, b_gx, b_gy, b_gz) and review Q, verified by replay.
