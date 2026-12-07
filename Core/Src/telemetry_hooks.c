@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include "rf_stdio.h"
 #include "main.h"
 #ifdef TELEMETRY_USE_TLSF
 #include "telemetry_tlsf.h"
@@ -504,7 +505,7 @@ void seds_error_msg(const char *str, size_t len)
             str_contains_ci_n(str, len, "mutex") ||
             str_contains_ci_n(str, len, "lock"));
 #if TELEMETRY_STDIO_DEBUG
-        printf("%.*s\r\n", (int)len, str);
+        rf_printf("%.*s\r\n", (int)len, str);
 #endif
     }
 }
@@ -532,17 +533,17 @@ void telemetry_panic_hook(const char *str, size_t len)
 
     /* USB CDC is the RF board's available post-mortem channel.  Emit the
      * allocator snapshot before interrupts are disabled by the LED loop. */
-    printf("\r\nSEDSNet panic: request=%lu available=%lu fragments=%lu "
-           "low_water=%lu allocs=%lu frees=%lu\r\n",
-           (unsigned long)g_telemetry_alloc_failure_request,
-           (unsigned long)g_telemetry_alloc_failure_available,
-           (unsigned long)g_telemetry_alloc_failure_fragments,
-           (unsigned long)g_telemetry_pool_low_water,
-           (unsigned long)g_telemetry_alloc_count,
-           (unsigned long)g_telemetry_free_count);
+    rf_printf("\r\nSEDSNet panic: request=%lu available=%lu fragments=%lu "
+              "low_water=%lu allocs=%lu frees=%lu\r\n",
+              (unsigned long)g_telemetry_alloc_failure_request,
+              (unsigned long)g_telemetry_alloc_failure_available,
+              (unsigned long)g_telemetry_alloc_failure_fragments,
+              (unsigned long)g_telemetry_pool_low_water,
+              (unsigned long)g_telemetry_alloc_count,
+              (unsigned long)g_telemetry_free_count);
     if (str != NULL && len > 0U)
     {
-        printf("PANIC: %.*s\r\n", (int)len, str);
+        rf_printf("PANIC: %.*s\r\n", (int)len, str);
     }
 
     /* Prefer explicit text match if available. */

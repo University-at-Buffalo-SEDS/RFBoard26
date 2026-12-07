@@ -48,6 +48,10 @@ The default flash operation writes the complete `.factory.bin` at
 compatible bootloader and metadata. Run `./build.py flash --help` for all
 supported methods. `./build.py clean` removes generated build output.
 
+Console diagnostics use `rf_printf` (`Core/Inc/rf_stdio.h`). They print over
+USB CDC in debug builds only; release images have no USB console, so the calls
+compile out and newlib's stdio is not linked into the flight image.
+
 OTA output uses the `.seds` extension. A delta is generated when a suitable
 previous packaged image exists and fits; otherwise the package requests
 LaunchCore full-image recovery.

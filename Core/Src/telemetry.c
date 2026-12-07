@@ -38,6 +38,7 @@ extern int telemetry_router_leave(void);
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "rf_stdio.h"
 
 #ifndef TELEMETRY_ENABLED
 static void print_data_no_telem(void *data, size_t len) {
@@ -633,16 +634,16 @@ static void telemetry_radio_rx_locked(const uint8_t *data, size_t len, void *use
   }
 
 #if COMMAND_TRACE_PRINTS
-  printf("Radio uplink RX: kind=%s len=%u preview=",
-         radio_uart_current_rx_is_command_frame() ? "command" : "data",
-         (unsigned)len);
+  rf_printf("Radio uplink RX: kind=%s len=%u preview=",
+            radio_uart_current_rx_is_command_frame() ? "command" : "data",
+            (unsigned)len);
   for (size_t i = 0U; i < len && i < 12U; i++) {
-    printf("%02X%s", data[i], (i + 1U < len && i + 1U < 12U) ? " " : "");
+    rf_printf("%02X%s", data[i], (i + 1U < len && i + 1U < 12U) ? " " : "");
   }
   if (len > 12U) {
-    printf(" ...");
+    rf_printf(" ...");
   }
-  printf("\r\n");
+  rf_printf("\r\n");
 #endif
 
   if (telemetry_radio_copy_dropped(data, len)) {
@@ -1010,8 +1011,8 @@ static uint32_t telemetry_start_services_locked(SedsRouter *r, uint32_t wanted) 
   g_telemetry_service_faults = (g_telemetry_service_faults & ~wanted) | failed;
   if (failed != 0U) {
     /* 1 timesync, 2 OTA stream/storage, 4 underglow, 8 flight-state cache. */
-    printf("Error: failed services 0x%lx (%d)\r\n", (unsigned long)failed,
-           (int)g_telemetry_service_last_error);
+    rf_printf("Error: failed services 0x%lx (%d)\r\n", (unsigned long)failed,
+              (int)g_telemetry_service_last_error);
     g_telemetry_service_retry_ms =
         (uint32_t)tx_raw_now_ms_locked() + TELEMETRY_SERVICE_RETRY_MS;
   }
@@ -1052,7 +1053,7 @@ static SedsResult init_telemetry_router_locked(void) {
     if (can_bus_subscribe_rx(telemetry_can_rx, NULL) == HAL_OK) {
       g_can_rx_subscribed = 1U;
     } else {
-      printf("Error: can_bus_subscribe_rx failed\r\n");
+      rf_printf("Error: can_bus_subscribe_rx failed\r\n");
     }
   }
 
@@ -1060,7 +1061,7 @@ static SedsResult init_telemetry_router_locked(void) {
     if (radio_uart_subscribe_rx(telemetry_radio_rx, NULL) == HAL_OK) {
       g_radio_rx_subscribed = 1U;
     } else {
-      printf("Error: radio_uart_subscribe_rx failed\r\n");
+      rf_printf("Error: radio_uart_subscribe_rx failed\r\n");
     }
   }
 
@@ -1101,7 +1102,7 @@ static SedsResult init_telemetry_router_locked(void) {
 
   seds_set_clock_us(node_now_since_us);
   if (!r) {
-    printf("Error: failed to create router\r\n");
+    rf_printf("Error: failed to create router\r\n");
     g_router.r = NULL;
     g_router.created = 0U;
     g_can_side_id = -1;
@@ -1110,7 +1111,7 @@ static SedsResult init_telemetry_router_locked(void) {
     return SEDS_ERR;
   }
   if (seds_router_set_preferred_discovery_master(r, "GS", 2U) != SEDS_OK) {
-    printf("Error: GS discovery master\r\n");
+    rf_printf("Error: GS discovery master\r\n");
     seds_router_free(r);
     return SEDS_ERR;
   }
@@ -1121,7 +1122,7 @@ static SedsResult init_telemetry_router_locked(void) {
       SEDS_SIDE_TRANSPORT_PROFILE_IPV6_LIKE, RF_CAN_MAX_FRAME_BYTES, 0U,
       RF_CAN_SIDE_TRANSPORT_TEMPLATES);
   if (g_can_side_id < 0) {
-    printf("Error: failed to add CAN side: %ld\r\n", (long)g_can_side_id);
+    rf_printf("Error: failed to add CAN side: %ld\r\n", (long)g_can_side_id);
     g_can_side_id = -1;
   }
   telemetry_memory_profile_mark(2U);
@@ -1137,7 +1138,7 @@ static SedsResult init_telemetry_router_locked(void) {
       SEDS_SIDE_TRANSPORT_PROFILE_IPV6_LIKE, RF_RADIO_MAX_FRAME_BYTES, 0U,
       RF_RADIO_SIDE_TRANSPORT_TEMPLATES);
   if (g_radio_side_id < 0) {
-    printf("Error: failed to add radio side: %ld\r\n", (long)g_radio_side_id);
+    rf_printf("Error: failed to add radio side: %ld\r\n", (long)g_radio_side_id);
     g_radio_side_id = -1;
   } else {
     /* RFD time sync path: after the TX-complete and RX stamps each frame byte
@@ -1170,7 +1171,7 @@ static SedsResult init_telemetry_router_locked(void) {
   /* The radio link carries SEDSnet compact bundles (whole stack, no fallback). */
   if (g_radio_side_id >= 0 &&
       seds_router_set_side_compact_bundle(r, (uint32_t)g_radio_side_id, true) != SEDS_OK) {
-    printf("Error: radio compact bundle\r\n");
+    rf_printf("Error: radio compact bundle\r\n");
   } else {
     radio_uart_set_compact_bundle(1U);
   }
@@ -1187,7 +1188,7 @@ static SedsResult init_telemetry_router_locked(void) {
   }
 #if !RFBOARD_LORA_SCHEDULER && defined(SEDS_ENABLE_LATEST_VALUE_EGRESS)
   if (seds_router_set_latest_value_side(r, g_radio_side_id) != SEDS_OK) {
-    printf("Error: radio pending-value side\r\n");
+    rf_printf("Error: radio pending-value side\r\n");
     seds_router_free(r);
     g_router.r = NULL;
     g_router.created = 0U;
@@ -1664,7 +1665,7 @@ SedsResult print_telemetry_error(const int32_t error_code) {
   char buf[(size_t)need];
   SedsResult res = seds_error_to_string(error_code, buf, sizeof(buf));
   if (res == SEDS_OK) {
-    printf("Error: %s\r\n", buf);
+    rf_printf("Error: %s\r\n", buf);
   } else {
     (void)log_error_asynchronous("Error: seds_error_to_string failed: %d\r\n", (int)res);
   }
@@ -1682,7 +1683,7 @@ void die(const char *fmt, ...) {
   va_end(args);
 
   while (1) {
-    printf("FATAL: %s\r\n", buf);
+    rf_printf("FATAL: %s\r\n", buf);
     HAL_Delay(1000);
   }
 }

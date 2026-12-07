@@ -881,7 +881,9 @@ void can_bus_process_rx(void)
   {
     processed++;
     CAN_BUS_DBG("CAN RX RAW: id=0x%03lx len=%u", (unsigned long)f.std_id, (unsigned)f.len);
-    can_bus_dbg_dump_bytes(f.data, f.len);
+    /* The dump only formats text for CAN_BUS_DBG; skip it when that is off. */
+    if (CAN_BUS_DEBUG)
+      can_bus_dbg_dump_bytes(f.data, f.len);
     handle_rx_frame(&f, now);
   }
 }

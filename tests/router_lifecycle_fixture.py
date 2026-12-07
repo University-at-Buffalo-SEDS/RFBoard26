@@ -92,6 +92,8 @@ def assemble(root):
     for header in ('sedsnet_link_estimate.h', 'rf_sedsnet_links.h'):
         if (root / 'Core/Inc' / header).is_file():
             declarations.append('#include "' + header + '"')
+    # Board console diagnostics (rf_printf) in the extracted functions.
+    declarations.append('#include "rf_stdio.h"')
     program = program.replace('@@BOARD_DECLARATIONS@@', '\n'.join(declarations))
     if '@@STARTUP_RETRY_LOOP@@' in program:
         text = masked(source)
