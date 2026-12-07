@@ -182,8 +182,8 @@ the CAN data band (0x101). A `GT_THRUST` packet is two CAN FD frames on the
 link (FIRST + LAST, under the 128 B link maximum, never chunked); the
 status is one. Both are best effort (`reliable: Off`): the station resends
 what the FC's status lacks, and a `GT_THRUST` older than 1000 ms in
-`can_tx_queue` is dropped like any data packet, which the FC's 1 s playback
-delay already allows for. Latest-value egress may replace a pending
+`can_tx_queue` is dropped like any data packet, which the FC's 2 s playback
+delay already allows for (the station resends it in time). Latest-value egress may replace a pending
 `GT_THRUST_STATUS` with a newer one, which is what the station wants.
 
 Reliable SEDSnet traffic is retransmitted after 550 ms, up to 8 times
