@@ -1,0 +1,13 @@
+\begin{tikzpicture}
+\node[src,minimum width=4.25cm] (gps) at (-5.55,0) {\textbf{NEO-M9N}\\100 ms navigation cycle};
+\node[box,minimum width=4.25cm] (read) at (0,0) {SPI receive and parse\\25 ms loop sleep};
+\node[buff,minimum width=4.25cm] (gate) at (5.55,0) {Valid new fix\\10 Hz target};
+\node[sinkbox,minimum width=4.25cm] (stat) at (0,-1.95) {Status and satellites\\1 Hz target};
+\node[box,minimum width=4.25cm] (r) at (5.55,-1.95) {\textbf{SEDSnet router}\\\id{GPS_NAV}};
+\node[sinkbox,minimum width=4.25cm] (fc) at (5.55,-3.9) {CAN to Flight\\Up to 10 Hz nominal};
+\node[box,minimum width=4.25cm] (air) at (0,-3.9) {Radio GPS gate\\1 s per sender and type};
+\node[sinkbox,minimum width=4.25cm] (gs) at (-5.55,-3.9) {RFD modem\\Ground track};
+\draw[lead] (gps)--(read);\draw[lead] (read)--(gate);\draw[lead] (read)--(stat);
+\draw[lead] (gate)--(r);\draw[lead] (stat)--(r);\draw[lead] (r)--(fc);
+\draw[lead] (r.south west) --++(-.7,-.36) |- (air.east);\draw[lead] (air)--(gs);
+\end{tikzpicture}

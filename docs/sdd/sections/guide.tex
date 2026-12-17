@@ -1,0 +1,24 @@
+\phantomsection\label{guide}\pdfbookmark[0]{Rates and contents}{reading}
+\eyebrow{Avionics bay / Firmware reference}
+{\sffamily\bfseries\LARGE RFBoard26 at a glance\par}
+RFBoard26 routes avionics CAN-FD traffic to and from an RFD900x modem. It also parses a local GNSS receiver, publishes navigation data and can supply network time.
+\topic{Timing at a glance}
+\begin{tbl}{L{41mm}L{38mm}Y}
+\thd{Signal or service}&\thd{Nominal timing}&\thd{How to interpret it}\\\midrule
+NEO-M9N & 10 Hz configured & NAV-PVT every 100 ms after RAM configuration.\\
+SPI1 polling & 25 ms sleep & About 40 opportunities/s before processing time. Multiple polls can cover a single fix.\\
+Navigation & 10 Hz target & A new valid fix must pass the producer gate.\\
+Status and satellites & 1 Hz target & Receiver state has a separate reporting schedule.\\
+Radio GPS traffic & 1 s gate & Per identifiable sender and GPS type with 50 ms tolerance. USART1 runs at 115200 baud.\\
+\end{tbl}
+\note{Reading the rates}{Navigation arrives digitally over SPI. The board temperature ADC has its own schedule. Counting temperature conversions, received bytes or SPI polls cannot establish the GPS fix rate.}
+\topic{Contents}
+\begin{tbl}{L{38mm}Yr}
+\thd{Section}&\thd{Question}&\thd{Page}\\\midrule
+\nav{rf}{ThreadX tasks}{Which worker parses fixes and which routes packets?}
+\nav{detail}{GNSS decoding}{How do fix age, accuracy and clock validity differ?}
+\nav{net}{SEDSnet}{Which messages enter or leave the board?}
+\nav{checks}{Diagnostics}{Which counters and tests isolate a gap?}
+\end{tbl}
+ThreadX runs at 1000 ticks/s. Lower priority numbers run first. Stack sizes are allocations. A sleep starts after the preceding work, so a loop can take longer than its sleep.
+\evidence{\id{RFBoard26} at \id{4f88a03532d0} on \id{dev}. Values are derived from this firmware revision. Hardware timing remains unmeasured.}

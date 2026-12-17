@@ -1,5 +1,7 @@
 # RFBoard26 firmware
 
+**Firmware design** · [SDD (PDF)](docs/RFBoard26-SDD.pdf) · [Editable source](docs/sdd/README.md) · [Overleaf ZIP](docs/RFBoard26-SDD-Overleaf.zip)
+
 RFBoard26 targets the STM32G491 and bridges the avionics CAN-FD network to the
 RFD900x radio link. The two links are separate SEDSNet router sides; SEDSNet
 discovery and learned subscriptions select routes, so the board does not

@@ -1,0 +1,22 @@
+\sheet{checks}{RFBoard26 / Verification}{Diagnosing a missing reading}
+\id{BOARD_HEALTH} normally runs on a five-second gate. Interpret the 24 unsigned 32-bit words within a single boot. Check the version and flags first. The separate MCU temperature path attempts a reading at most every five seconds.
+\begin{tbl}{L{33mm}Y}
+\thd{Words from 0}&\thd{What to inspect}\\\midrule
+0--6 & Version, flags, low and high uptime, clock frequency, reset and watchdog information.\\
+12 & CAN receive drops. Compare the change across the capture interval.\\
+14 & UART receive drops. Compare the change with CAN receive drops over the same interval.\\
+13, 15, 22 & Tagged RFD modem check results. Decode these as RF-specific fields.\\
+16--21 & Tagged transmit timing. Compare the scheduling delay with the modem link counters.\\
+\end{tbl}
+\topic{Trace the symptom}
+\begin{tbl}{L{42mm}Y}
+\thd{Observation}&\thd{Next comparison}\\\midrule
+No fixes & Read both ages in \id{GPS_STATUS}. Fresh bytes with an old fix point toward receiver validity. Stale bytes point toward the SPI path.\\
+Slow radio only & Check \id{g_radio_gps_thinned} before treating a lower packet count as loss. Compare like sender and type.\\
+Clock offset & Verify GPS date and time validity, then compare the fix age and local epoch. A connected radio alone cannot provide a valid time reference.\\
+\end{tbl}
+\topic{Boot and update boundary}
+The board layout in \id{Bootloader/board_config.h} separates the running image, update space and persistent store. The application handles the OTA stream on port 4510. LaunchCore verifies signed production images and selects the boot image. Record the image options and the resolved SEDSnet revision because the build follows its main branch.
+\topic{Verification scope}
+7 selected host tests passed. See the project README for the modules. These checks do not measure bus capacity, task margins or timing on a physical board.
+\evidence{\id{board_health.c}, \id{board_temperature.c}, \id{app_threadx.c}, \id{ota_stream.c}, \id{CMakeLists.txt} and \id{tests/}.}

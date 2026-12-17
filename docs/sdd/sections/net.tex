@@ -1,0 +1,20 @@
+\sheet{net}{RFBoard26 / Network interfaces}{SEDSnet messages and routing}
+Discovery and learned subscriptions connect two router sides. The RFD900x provides link acknowledgement and retry. SEDSnet hop acknowledgements are disabled on that side. Local fixes use \id{GPS_NAV}. The radio filter also recognizes legacy \id{GPS_DATA}.
+\begin{tbl}{L{16mm}Y L{29mm} L{26mm}r}
+\thd{Flow}&\thd{Selected local type}&\thd{Payload}&\thd{Delivery}&\thd{Priority}\\\midrule
+TX & \id{GPS_NAV} & f32[11] & Off & 255\\
+TX & \id{GPS_STATUS} & f32[4] & Off & 16\\
+TX & \id{GPS_SATELLITE_NUMBER} & u8[1] & Off & 0\\
+TX & \id{BOARD_HEALTH} & u32[24] & Off & 0\\
+TX & \id{BOARD_STATE_STATUS} & u8[40] & Unordered & 200\\
+Relay & \id{GPS_DATA} & f32[3] & Off & 255\\
+RX & \id{FLIGHT_STATE} & u8[1] & Ordered & 16\\
+RX & \id{AV_BAY_UNDERGLOW} & u8[1] & Unordered & 16\\
+RX & \id{BOARD_RECOVERY_REQUEST} & u8[32] & Unordered & 200\\
+\end{tbl}
+{\sffamily\footnotesize TX sends and RX receives. Payloads use unsigned integers (u) or floats (f) with bit widths and element counts. Off is best effort. Unordered retries can arrive out of sequence. Ordered delivery can wait for an earlier acknowledgement. Priority is the schema value.\par}
+\topic{Packet path}
+FDCAN2 interrupts queue frames in a 32-entry ring. Telemetry reassembles packets and services discovery, subscriptions and queues. The CAN-FD link uses one frame through 64 serialized bytes and two through 128, including protocol overhead. Local acceptance precedes remote delivery.
+\topic{State and time}
+The flight-state cache accepts station updates. The persisted underglow preference has a two-second settling gate and a minimum 60 s between writes. A restored value can precede discovery. RF advertises time at priority 70 only with a valid local epoch. The fix age and the clock source have separate validity checks. The 2000 ms time synchronization intervals are independent of reporting rates.
+\evidence{\id{config/sedsnet.json}, \id{telemetry.c}, \id{can_bus.c}, \id{can_link.h}, \id{gps_time.c}, \id{radio.c} and \id{av_bay_underglow.c}.}

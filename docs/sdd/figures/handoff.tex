@@ -1,0 +1,10 @@
+\begin{tikzpicture}[every node/.append style={font=\sffamily\small},block/.style={minimum width=4.5cm,minimum height=1.35cm}]
+\node[src,block] (a) at (-5.55,0) {NEO-M9N bytes\\SPI1};
+\node[box,block] (b) at (0,0) {Parse message\\Check fix};
+\node[buff,block] (c) at (5.55,0) {Stamp at source\\Preserve fix age};
+\node[box,block] (d) at (5.55,-2.05) {Apply producer gate\\Publish GPS\_NAV};
+\node[sinkbox,block] (e) at (0,-2.05) {Router selects\\radio destination};
+\node[sinkbox,block] (f) at (-5.55,-2.05) {Check sender + type\\Send or thin};
+\draw[lead] (a)--(b);\draw[lead] (b)--(c);\draw[lead] (c)--(d);
+\draw[lead] (d)--(e);\draw[lead] (e)--(f);
+\end{tikzpicture}

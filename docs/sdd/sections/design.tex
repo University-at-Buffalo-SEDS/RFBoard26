@@ -1,0 +1,32 @@
+\sheet{rf}{Avionics bay / RFBoard26 / STM32G491}{RF navigation and radio routing}
+RF has two jobs. It bridges avionics CAN-FD and the RFD900x link, and it produces GPS data for other nodes. The NEO-M9N configuration, SPI poll, fix publication and radio forwarding each have a separate clock.
+\fig{gps}{The 25~ms sleep controls poll opportunities. New fixes drive navigation reports. The air link independently limits identifiable GPS flows.}
+\begin{tbl}{L{34mm}ccY}
+\taskhead
+Telemetry & 3 & 14 & Service CAN and radio, poll discovery and time, process queues with a 1~ms budget and sleep one tick in the normal loop.\\
+NEO-M9N & 4 & 12 & Allow 5~s for receiver startup. Apply the RAM profile over SPI1, parse received data, publish fixes and status, and sleep 25~ms between passes.\\
+\end{tbl}
+\topic{Which GPS rate applies?}
+The RAM profile requests NAV-PVT every 100~ms. A valid new fix passes the \id{RF_GPS_DATA_RATE_HZ} gate, nominally 10~Hz with 25~ms tolerance. The producer supplies the fix age so time spent parsing does not become part of the measurement time. Valid GPS date and time can also seed network time.
+
+The radio writer recognizes \id{GPS_NAV} and legacy \id{GPS_DATA} by sender and type. The 1000~ms gate has 50~ms tolerance. It drops extra identifiable frames before transmission and counts them in \id{g_radio_gps_thinned}. Already packed traffic whose type is hidden bypasses that test. USART1 runs at 115200~baud. The modem and radio scheduler determine useful air throughput.
+\topic{Distinguish a fix from receiver health}
+\id{RF_TELEMETRY_RATE_HZ} defaults to 1~Hz for status and satellite reports. \id{GPS_STATUS} gives receiver state, satellites, last-byte age and last-fix age. A receiver can be responsive without a usable fix. The NMEA fallback marks unknown accuracies as \(-1\), so zero-filled velocity fields alone cannot establish that the receiver is stationary.
+\evidence{\id{neom9n_config.c}, \id{neom9n_thread.c}, \id{neom9n.c}, \id{telemetry_rate.h}, \id{radio.c} (\id{radio_gps_thin}), \id{telemetry_thread.c} and \id{config/rfd-profile.json}.}
+\sheet{detail}{RFBoard26 / Data handling}{Decoding a navigation update}
+The receiver can return bytes without producing a valid position. The parser tracks the most recent byte and the most recent usable fix independently. Telemetry reports both ages even when navigation pauses.
+\fig{handoff}{This branch follows an identifiable navigation report toward the modem. CAN recipients receive their own routed copy without the radio gate.}
+\begin{tbl}{L{37mm}Y}
+\thd{Float fields}&\thd{Meaning after SEDSnet decoding}\\\midrule
+GPS\_NAV 0--2 & Latitude and longitude in degrees, mean sea level altitude in m.\\
+3--5 & North, east and down velocity in m/s.\\
+6--8 & Horizontal and vertical accuracy in m and speed accuracy in m/s. Negative speed accuracy indicates unavailable velocity.\\
+9--10 & Fix type and satellite count.\\
+GPS\_STATUS 0--3 & State, satellites, seconds since last byte and seconds since last fix. An age of \(-1\) means no such observation yet.\\
+\end{tbl}
+\topic{Reading a pause in the track}
+Status values 0 through 3 mean no response, silent, no fix and fix. Fresh bytes with an aging fix indicate a different condition from silence on the SPI link. Missing accuracy estimates on the fallback path also limit how a velocity vector can be interpreted.
+
+A valid UTC date and time can initialize the local epoch. Keep the capture age with the fix if the packet waits in a queue. Use reception time to evaluate link delay only when clocks are aligned.
+\note{Trace check}{Compare local navigation counts with \id{g_radio_gps_thinned}. A steady 10 Hz producer can coexist with roughly one identifiable GPS report per second on the modem path.}
+\evidence{\id{neom9n.c}, \id{neom9n_thread.c}, \id{gps_time.c}, \id{radio.c} and \id{docs/gps-navigation-data.md}.}
