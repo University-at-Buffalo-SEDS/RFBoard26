@@ -22,6 +22,7 @@
 #include "stm32g4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* Retain the architectural fault status so hardware and simulator failures
@@ -62,6 +63,7 @@ volatile uint32_t g_hardfault_exc_return __attribute__((used, externally_visible
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN PFP */
+bool storage_ecc_fault(void); /* Bootloader/storage_internal_flash.c */
 
 /* USER CODE END PFP */
 
@@ -171,6 +173,14 @@ extern TIM_HandleTypeDef htim6;
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
+  if (storage_ecc_fault()) return;
+  /* Anything else: reset now, unless the IWDG runs and the board started less
+   * than 30 s ago; then the IWDG resets it, so a lasting fault cannot reset the
+   * board in a fast loop. The G4 IWDG has no running flag, but starting it
+   * forces the LSI on, and nothing else here uses the LSI: RCC_CSR.LSIRDY is
+   * the hardware state (also after a timed-out IWDG setup, unlike
+   * g_watchdog_started, and in a --no-watchdog build it stays clear). */
+  if ((RCC->CSR & RCC_CSR_LSIRDY) == 0U || HAL_GetTick() >= 30000U) NVIC_SystemReset();
 
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */

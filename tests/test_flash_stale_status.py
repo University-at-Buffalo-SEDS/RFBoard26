@@ -19,7 +19,16 @@ HAL = r'''
 #include <string.h>
 typedef enum { HAL_OK = 0, HAL_ERROR = 1 } HAL_StatusTypeDef;
 typedef struct { uint32_t TypeErase, Banks, Page, NbPages; } FLASH_EraseInitTypeDef;
-typedef struct { uint32_t SR, CR; } FLASH_TypeDef;
+typedef struct { uint32_t SR, CR, ECCR; } FLASH_TypeDef;
+#define FLASH_ECCR_ECCC (1UL << 30)
+#define FLASH_ECCR_ECCD (1UL << 31)
+#define __HAL_FLASH_DATA_CACHE_DISABLE() ((void)0)
+#define __HAL_FLASH_DATA_CACHE_ENABLE() ((void)0)
+static inline uint32_t __get_PRIMASK(void) { return 0U; }
+static inline void __disable_irq(void) {}
+static inline void __set_PRIMASK(uint32_t m) { (void)m; }
+static inline void __DSB(void) {}
+static inline void __ISB(void) {}
 extern FLASH_TypeDef fake_flash;
 #define FLASH (&fake_flash)
 #define FLASH_BASE 0x08000000UL

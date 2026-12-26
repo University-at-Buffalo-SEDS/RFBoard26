@@ -98,6 +98,111 @@ static launchcore_storage_status_t storage_erase(uint32_t addr, uint32_t len)
     return status;
 }
 
+/* A power loss during a write can leave a 64-bit word that fails the flash ECC
+ * check (RM0440 flash ECC, FLASH_ECCR.ECCD). Reading it raises NMI, whose handler
+ * asks storage_ecc_fault() first. In a store read the word then reads as zero,
+ * so it counts as damaged, never as erased, and the boot repair removes a torn
+ * write instead of the board hanging in NMI_Handler. Any double error while a
+ * store word is read counts, whatever address FLASH_ECCR reports: a wrong guess
+ * about its format must not turn a store fault into a reset loop, and a lasting
+ * code-flash fault loops whatever this handler does. */
+volatile uint32_t g_store_ecc_faults __attribute__((used));    /* store words read as damaged */
+volatile uint32_t g_store_ecc_detection __attribute__((used)); /* FLASH_ECCR of the last store double error */
+static volatile bool store_read, store_ecc, store_late;
+/* ECCC and ECCD are cleared by writing 1; keep the other flag and ECCCIE. */
+static void ecc_clear(uint32_t flag)
+{
+    FLASH->ECCR = (FLASH->ECCR & ~(FLASH_ECCR_ECCC | FLASH_ECCR_ECCD)) | flag;
+}
+static uint64_t flash_word(uint32_t addr) { return *(const volatile uint64_t *)(uintptr_t)addr; }
+static void store_double(uint32_t eccr)
+{
+    ecc_clear(FLASH_ECCR_ECCD);
+    g_store_ecc_detection = eccr;
+    store_ecc = true;
+}
+/* True for a double error while a store word is read, or for the late NMI of
+ * one that read already counted (store_late, cleared at the start and the end
+ * of every store word read). Anything else is not a store fault. */
+bool storage_ecc_fault(void)
+{
+    const uint32_t eccr = FLASH->ECCR;
+    if ((eccr & FLASH_ECCR_ECCD) == 0u)
+    {
+        if (!store_late) return false;
+        store_late = false;
+        return true;
+    }
+    if (!store_read) return false;
+    store_double(eccr);
+    return true;
+}
+/* RM0440 flash ECC: a fault is recorded only while both flags are clear, and not
+ * for a word still in the read buffer. So read another word first and clear
+ * the old flag, with no interrupt reading flash in between. An erased word with
+ * one programmed bit is corrected to all ones but cannot be written: damaged
+ * too. A double error whose NMI has not been taken after the barriers is
+ * counted here, and its NMI, if it still comes, is recognised once. */
+static uint64_t store_word(uint32_t addr)
+{
+    const uint32_t masked = __get_PRIMASK();
+    __disable_irq();
+    store_late = false;
+    (void)flash_word(LAUNCHCORE_INTERNAL_FLASH_BASE);
+    __DSB();
+    __ISB();
+    ecc_clear(FLASH_ECCR_ECCC);
+    store_ecc = false;
+    store_read = true;
+    uint64_t word = flash_word(addr);
+    __DSB();
+    __ISB();
+    const uint32_t eccr = FLASH->ECCR;
+    if ((eccr & FLASH_ECCR_ECCD) != 0u)
+    {
+        store_double(eccr);
+        store_late = true;
+    }
+    store_read = false;
+    const bool damaged = store_ecc || (word == UINT64_MAX && (eccr & FLASH_ECCR_ECCC) != 0u);
+    store_ecc = false;
+    __set_PRIMASK(masked);
+    store_late = false; /* any NMI of this read has been taken by now */
+    if (damaged)
+    {
+        word = 0u;
+        g_store_ecc_faults++;
+    }
+    return word;
+}
+
+static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint32_t len)
+{
+    if (data == NULL ||
+        !range_within(addr, len, LAUNCHCORE_INTERNAL_FLASH_BASE,
+                      LAUNCHCORE_INTERNAL_FLASH_SIZE))
+    {
+        return LAUNCHCORE_STORAGE_ERR_RANGE;
+    }
+    if (!range_within(addr, len, layout.persistent_data_base, layout.persistent_data_size))
+    {
+        memcpy(data, (const void *)(uintptr_t)addr, len);
+        return LAUNCHCORE_STORAGE_OK;
+    }
+    /* Uncached, so that every word really comes from the flash. */
+    __HAL_FLASH_DATA_CACHE_DISABLE();
+    for (uint32_t done = 0u, take; done < len; done += take)
+    {
+        const uint32_t skip = (addr + done) & 7u;
+        const uint64_t word = store_word(addr + done - skip);
+        take = 8u - skip;
+        if (take > len - done) take = len - done;
+        memcpy((uint8_t *)data + done, (const uint8_t *)&word + skip, take);
+    }
+    __HAL_FLASH_DATA_CACHE_ENABLE();
+    return LAUNCHCORE_STORAGE_OK;
+}
+
 static launchcore_storage_status_t storage_write(uint32_t addr, const void *data, uint32_t len)
 {
     if (data == NULL || len == 0u || (addr & 7u) != 0u || !writable_range(addr, len))
@@ -127,24 +232,16 @@ static launchcore_storage_status_t storage_write(uint32_t addr, const void *data
     }
     (void)HAL_FLASH_Lock();
     __HAL_FLASH_INSTRUCTION_CACHE_RESET();
-    if (status == LAUNCHCORE_STORAGE_OK &&
-        memcmp((const void *)(uintptr_t)addr, data, len) != 0)
+    /* Through storage_read: a word just written can fail the ECC check too. */
+    for (uint32_t done = 0u, take; status == LAUNCHCORE_STORAGE_OK && done < len; done += take)
     {
-        status = LAUNCHCORE_STORAGE_ERR_VERIFY;
+        uint8_t back[8];
+        take = len - done < sizeof(back) ? len - done : sizeof(back);
+        if (storage_read(addr + done, back, take) != LAUNCHCORE_STORAGE_OK ||
+            memcmp(back, src + done, take) != 0)
+            status = LAUNCHCORE_STORAGE_ERR_VERIFY;
     }
     return status;
-}
-
-static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint32_t len)
-{
-    if (data == NULL ||
-        !range_within(addr, len, LAUNCHCORE_INTERNAL_FLASH_BASE,
-                      LAUNCHCORE_INTERNAL_FLASH_SIZE))
-    {
-        return LAUNCHCORE_STORAGE_ERR_RANGE;
-    }
-    memcpy(data, (const void *)(uintptr_t)addr, len);
-    return LAUNCHCORE_STORAGE_OK;
 }
 
 static launchcore_storage_status_t enable_memory_mapped(void)

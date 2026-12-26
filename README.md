@@ -100,18 +100,78 @@ the key reads its previous value. On the STM32G4 a changed flash double word
 fails the ECC check instead of reading back as a valid but wrong value, so
 this is practically unreachable.
 
-Not handled yet: a power loss while a flash double word is programmed can leave
-one that fails the ECC check. Reading it raises an NMI, and `NMI_Handler` here
-loops forever (the board is dead until the watchdog, if it already runs,
-resets it, and the next boot reads the same word). The Flight Computer and the
-Valve and Actuator boards treat such a word in a store read as damage, which
-the repair above then removes.
-
 Each boot-phase `persistent_store_init()` on a healthy store costs one strict
 probe, as before; the repair writes only when it finds an interrupted write.
 `tests/test_store_power_loss.py` runs the production store code over the
 LaunchCore journal on a model of this store (4 KiB, two 2 KiB pages, 8-byte double-word programming), cutting power at every
 program unit and erase.
+
+#### A half-programmed flash word (ECC)
+
+A power loss while a 64-bit flash word is programmed can leave one whose ECC
+no longer matches. Reading it sets `FLASH_ECCR.ECCD` and raises NMI; before,
+`NMI_Handler` looped forever and the board was dead (on a cold start nothing
+ended that, and every boot read the same word).
+
+- Every store read goes through `Bootloader/storage_internal_flash.c` one word
+  at a time, with interrupts off for that word and the flash data cache off for
+  the read. It first reads another word (so the word is not served from the
+  flash read buffer), clears `ECCC` (a new error is recorded only while both
+  flags are clear), then reads the word. `NMI_Handler` first asks
+  `storage_ecc_fault()`: any double error while a store word is read is
+  cleared and the handler returns, whatever address `FLASH_ECCR` reports (a
+  wrong guess about its format must not turn a store fault into a reset loop;
+  a lasting double error in code flash loops whatever the handler does). The
+  word then reads as zero, so LaunchCore sees damage: a torn record or an
+  uncommitted bank is repaired as above, other damage is refused.
+- If the NMI has not been taken after the read's barriers, the reader counts
+  the double error itself; an NMI of it that still comes before the read ends
+  is recognised once (`store_late`). The flag is cleared at the start and at
+  the end of every store word read, so it never swallows a later NMI.
+- An erased-looking word that the ECC corrected (one programmed bit,
+  `FLASH_ECCR.ECCC`) cannot be programmed either; it also reads as zero, so the
+  repair removes it instead of the next write failing.
+- The write readback uses the same read, so a word that fails the ECC check
+  after programming is a verify error, not an NMI.
+- Any other NMI resets the board at once (`NVIC_SystemReset`) unless the IWDG
+  runs and the HAL tick is below 30,000 ms; then the IWDG resets it, so a
+  lasting fault cannot reset the board in a fast loop. The G4 IWDG has no
+  running flag. Starting it forces the LSI on and nothing else on this board
+  uses the LSI, so `RCC_CSR.LSIRDY` is the hardware state: set also when the
+  IWDG setup timed out (`g_watchdog_started` stays 0 then), clear on a cold
+  start before `board_watchdog_start()` and in a `--no-watchdog` build. The
+  32-bit tick also passes through the 30 s window on rollover.
+- Diagnostics (RAM only): `g_store_ecc_faults` counts store words read as
+  damaged (every read of one counts), `g_store_ecc_detection` holds
+  `FLASH_ECCR` of the last store double error.
+
+A store read costs a second flash read and a few register accesses per 8-byte
+word, with interrupts off for well under a microsecond each; the store is read
+at boot and when a store value is written. `tests/test_store_flash_ecc.py`
+compiles the production driver, `NMI_Handler` and the store boot over a model
+of the G4 flash ECC (flags that record only while clear, a one-word read
+buffer, an NMI taken at once, later, after the read or never). It does not
+prove the real timing, register semantics or the data cache bypass; the bench
+checks below do.
+
+- [ ] MUST PASS BEFORE FLIGHT. Bench, debugger, no gas, no igniter: read
+  `RCC->CSR` at the start of `main` after a cold power-up (all power off 10 s):
+  `LSIRDY` must be 0. After `board_watchdog_start()` it must be 1, also with
+  the IWDG setup timeout forced (hold the config wait past 100 ms so
+  `g_watchdog_config_error` is 1). If `LSIRDY` reads 1 at cold power-up, check
+  the option bytes (`IWDG_SW` = 0 selects the hardware watchdog) and whether
+  anything enables the LSI: a configuration finding.
+- [ ] MUST PASS BEFORE FLIGHT. Bench, debugger, no gas, no igniter: start a
+  store write and cut power during it (or interrupt a double-word program with
+  a reset from the debugger) until a boot shows `g_store_ecc_faults` above 0.
+  The board must finish booting, the store controls must be ready after the
+  repair, and `g_store_ecc_detection` must show `ECCD`.
+- [ ] Bench: with the debugger, read a damaged store word twice in a row with
+  the caches on; it must read as zero both times.
+- [ ] Bench: an NMI forced before the watchdog starts (`SCB->ICSR.NMIPENDSET`)
+  resets the board at once; one forced within 30 s of the start with the IWDG
+  running ends in an IWDG reset (`IWDGRSTF`); one forced after 30 s resets at
+  once (`SFTRSTF`).
 
 ## Configuration and validation
 
