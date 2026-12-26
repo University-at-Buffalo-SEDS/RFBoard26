@@ -141,6 +141,8 @@ ended that, and every boot read the same word).
   IWDG setup timed out (`g_watchdog_started` stays 0 then), clear on a cold
   start before `board_watchdog_start()` and in a `--no-watchdog` build. The
   32-bit tick also passes through the 30 s window on rollover.
+- The bootloader never reads the store and is built without this code
+  (`BOARD_STORE_ECC_READS` is set for the application only).
 - Diagnostics (RAM only): `g_store_ecc_faults` counts store words read as
   damaged (every read of one counts), `g_store_ecc_detection` holds
   `FLASH_ECCR` of the last store double error.
@@ -166,6 +168,13 @@ checks below do.
   a reset from the debugger) until a boot shows `g_store_ecc_faults` above 0.
   The board must finish booting, the store controls must be ready after the
   repair, and `g_store_ecc_detection` must show `ECCD`.
+- [ ] Bench, debugger: record `FLASH_ECCR` (`g_store_ecc_detection`) for a
+  known damaged store word and confirm the G4 `ADDR_ECC` format. A correction
+  (`ECCC`) is not tied to an address: one from a code fetch inside the read
+  window would make an erased store word read as zero (the repair then removes
+  it). Gating `ECCC` on the word's address needs this format confirmed first.
+  `LSIRDY` (item above) is likewise an indirect signal of the IWDG; keep that
+  item must-pass.
 - [ ] Bench: with the debugger, read a damaged store word twice in a row with
   the caches on; it must read as zero both times.
 - [ ] Bench: an NMI forced before the watchdog starts (`SCB->ICSR.NMIPENDSET`)

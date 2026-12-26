@@ -98,6 +98,7 @@ static launchcore_storage_status_t storage_erase(uint32_t addr, uint32_t len)
     return status;
 }
 
+#ifdef BOARD_STORE_ECC_READS /* application only: the bootloader never reads the store */
 /* A power loss during a write can leave a 64-bit word that fails the flash ECC
  * check (RM0440 flash ECC, FLASH_ECCR.ECCD). Reading it raises NMI, whose handler
  * asks storage_ecc_fault() first. In a store read the word then reads as zero,
@@ -175,6 +176,7 @@ static uint64_t store_word(uint32_t addr)
     }
     return word;
 }
+#endif
 
 static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint32_t len)
 {
@@ -184,11 +186,14 @@ static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint3
     {
         return LAUNCHCORE_STORAGE_ERR_RANGE;
     }
+#ifdef BOARD_STORE_ECC_READS
     if (!range_within(addr, len, layout.persistent_data_base, layout.persistent_data_size))
+#endif
     {
         memcpy(data, (const void *)(uintptr_t)addr, len);
         return LAUNCHCORE_STORAGE_OK;
     }
+#ifdef BOARD_STORE_ECC_READS
     /* Uncached, so that every word really comes from the flash. */
     __HAL_FLASH_DATA_CACHE_DISABLE();
     for (uint32_t done = 0u, take; done < len; done += take)
@@ -201,6 +206,7 @@ static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint3
     }
     __HAL_FLASH_DATA_CACHE_ENABLE();
     return LAUNCHCORE_STORAGE_OK;
+#endif
 }
 
 static launchcore_storage_status_t storage_write(uint32_t addr, const void *data, uint32_t len)

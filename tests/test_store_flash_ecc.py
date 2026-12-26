@@ -306,7 +306,7 @@ class StoreFlashEccTests(unittest.TestCase):
         store_c = store_c.replace('const launchcore_storage_driver_t launchcore_board_storage_driver =',
                                   'static const launchcore_storage_driver_t unused_media_driver =')
         (d / 'store.c').write_text(store_c)
-        subprocess.run(['cc', *flags, '-I' + str(d / 'stubs'), '-I' + str(ROOT / 'Bootloader'),
+        subprocess.run(['cc', *flags, '-DBOARD_STORE_ECC_READS=1', '-I' + str(d / 'stubs'), '-I' + str(ROOT / 'Bootloader'),
                         '-I' + str(lc / 'bootloader/include'), '-c', str(d / 'flash.c'), '-o', str(d / 'flash.o')],
                        check=True)
         subprocess.run(['cc', *flags, f'-DBANK_SIZE={BANK}', f'-DUNIT_SIZE={WIDTH}', f'-DSTORE_BASE={BASE}u',
@@ -368,6 +368,13 @@ class StoreFlashEccTests(unittest.TestCase):
         print(result.stdout.strip())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+
+    def test_ecc_store_reads_are_application_only(self):
+        cmake = (ROOT / 'cmake/launchcore_stm32.cmake').read_text()
+        app = cmake[cmake.index('target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE\n        LAUNCHCORE_SIGNING'):]
+        self.assertIn('BOARD_STORE_ECC_READS=1', app[:app.index('\nendif()')])
+        boot = cmake[cmake.index('target_compile_definitions(${LAUNCHCORE_BOOTLOADER_TARGET}'):]
+        self.assertNotIn('BOARD_STORE_ECC_READS', boot)
 
 if __name__ == '__main__':
     unittest.main()
