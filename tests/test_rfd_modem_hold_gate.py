@@ -16,7 +16,10 @@ next telemetry pass took the hold: "+++" at 29.03 s, AT..ATZ to 30.75 s,
 never left RF and every station retry met a deaf radio.
 
 These tests compile the real port (rfd_modem_port.c with rfd_modem.c) and
-the real radio hold admission against stubs.
+the real radio hold admission against stubs. The port's call to
+rfd_modem_run is redirected to the harness stub at compile time (a -D macro
+on rfd_modem_port.c alone), not with GNU ld --wrap, so the harness links
+with any linker (GNU ld, lld, Apple ld64).
 """
 from pathlib import Path
 import subprocess
@@ -77,7 +80,8 @@ int persistent_store_set(uint32_t key, const void *v, size_t n) {
   assert(key == 0x56444652u && n == 4U && !holding);
   memcpy(&marker, v, 4U); have_marker = 1; ++sets; return LAUNCHCORE_PERSIST_OK;
 }
-void __wrap_rfd_modem_run(const rfd_io_t *io, const rfd_plan_t *plan, rfd_mode_t mode,
+/* rfd_modem_port.c is built with -Drfd_modem_run=rfd_modem_run_stub. */
+void rfd_modem_run_stub(const rfd_io_t *io, const rfd_plan_t *plan, rfd_mode_t mode,
                           const rfd_timing_t *t, rfd_gate_fn gate, void *ctx, bool save,
                           rfd_report_t *out) {
   (void)io; (void)plan; (void)t; (void)save;
@@ -213,13 +217,20 @@ class RfdModemHoldGateTests(unittest.TestCase):
             (root / name).write_text(text)
         (root / "harness.c").write_text(PORT_HARNESS)
         cls.port = root / "port"
-        subprocess.run(
-            ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-             "-fsanitize=address,undefined", "-DRFD_MODEM_CHECK_MODE=2",
-             "-I", str(root), "-I", str(ROOT / "Core/Inc"),
-             str(ROOT / "Core/Src/rfd_modem_port.c"), str(ROOT / "Core/Src/rfd_modem.c"),
-             str(root / "harness.c"), "-Wl,--wrap=rfd_modem_run", "-o", str(cls.port)],
-            check=True)
+        # -Wno-attributes: clang (Apple's too) does not know GCC's
+        # externally_visible on the ELF-exported status words.
+        flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                 "-Wno-attributes", "-fsanitize=address,undefined", "-DRFD_MODEM_CHECK_MODE=2",
+                 "-I", str(root), "-I", str(ROOT / "Core/Inc")]
+        # Only the port's translation unit sees the redirect; rfd_modem.c keeps
+        # the real rfd_modem_run (linked, never called by the port).
+        port_obj = root / "rfd_modem_port.o"
+        subprocess.run(["cc", *flags, "-Drfd_modem_run=rfd_modem_run_stub", "-c",
+                        str(ROOT / "Core/Src/rfd_modem_port.c"), "-o", str(port_obj)],
+                       check=True)
+        subprocess.run(["cc", *flags, str(port_obj), str(ROOT / "Core/Src/rfd_modem.c"),
+                        str(root / "harness.c"), "-o", str(cls.port)],
+                       check=True)
 
     @classmethod
     def tearDownClass(cls):

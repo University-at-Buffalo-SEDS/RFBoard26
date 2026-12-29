@@ -314,3 +314,8 @@ and application independent: it takes byte I/O, a clock and a gate callback
 (`Core/Src/rfd_modem_port.c`, `Core/Inc/rfd_modem_port.h`): the gate
 `rfd_flight_state_safe` (Startup and Idle only) and `rfd_status_words`, which
 packs the report into BOARD_HEALTH words 13, 15 and 22.
+
+`tests/test_rfd_modem_hold_gate.py` builds the real port and driver on the
+host and replaces the port's `rfd_modem_run` call with a stub by compiling
+`rfd_modem_port.c` alone with `-Drfd_modem_run=rfd_modem_run_stub`. It needs
+no GNU ld `--wrap`, so it runs with GNU ld, lld and Apple ld64 (macOS).
