@@ -766,33 +766,22 @@ TEST(plan_policies_follow_rollout_and_flow_control)
   CHECK(named(&plan, "GLOBAL_RETRIES")->expected == 0 && named(&plan, "SER_BREAK")->expected == 20);
 }
 
-TEST(flight_gate_allows_only_startup_and_idle)
-{
-  for (unsigned s = 0; s <= 255U; s++)
-    CHECK(rfd_flight_state_safe((uint8_t)s) == (s <= 1U)); /* never PreFill, FillTest, Aborted */
-}
-
-TEST(status_words_pack_the_report)
+/* The RF port packs this report into BOARD_HEALTH (rfd_modem_port.c,
+ * tests/test_rfd_modem_hold_gate.py); the driver only fills it. */
+TEST(report_carries_what_the_port_packs)
 {
   modem_t *m = field_403();
   set_reg(m, 6, NULL, 20);
   rfd_report_t r = check(m, RFD_MODE_FIX);
-  uint32_t w[3];
-  rfd_status_words(&r, false, w);
-  CHECK((w[0] & 0xFU) == 1U);
-  CHECK(((w[0] >> 4) & 0xFU) == RFD_OUT_APPLIED);
-  CHECK(((w[0] >> 8) & 3U) == RFD_MAP_ATI5);
-  CHECK(((w[0] >> 10) & 3U) == RFD_MODE_FIX);
-  CHECK(((w[0] >> 12) & 1U) == 0U);
-  CHECK(((w[0] >> 13) & 3U) == 0U);
-  CHECK(((w[0] >> 16) & 0xFFU) == (RFD_FLAG_SAVED | RFD_FLAG_REBOOTED | RFD_FLAG_RESUMED));
-  CHECK((w[0] >> 24) == 10U);
-  CHECK(w[1] == (3968U | (50U << 16)));
-  CHECK(w[2] == (32768U | (64U << 16) | (10U << 24)));
+  CHECK(r.outcome == RFD_OUT_APPLIED && r.map_source == RFD_MAP_ATI5 && r.mode == RFD_MODE_FIX);
+  CHECK(r.flags == (RFD_FLAG_SAVED | RFD_FLAG_REBOOTED | RFD_FLAG_RESUMED));
+  CHECK(r.observed[0] == 64 && r.observed[1] == 3968 && r.observed[2] == 10);
+  CHECK(r.observed[3] == 10 && r.observed[4] == 50 && r.observed[5] == 32768);
+  CHECK(r.observed[6] == 0);
   rfd_report_skipped(&r, RFD_MODE_SKIP, RFD_FLAG_GATE_SKIPPED);
-  rfd_status_words(&r, true, w);
-  CHECK(w[0] == (1U | (2U << 8) | (3U << 13) | (1U << 12) | ((uint32_t)RFD_FLAG_GATE_SKIPPED << 16) | (0xFFU << 24)));
-  CHECK(w[1] == 0xFFFFFFFFU && w[2] == 0xFFFFFFFFU);
+  CHECK(r.outcome == RFD_OUT_SKIPPED && r.map_source == RFD_MAP_UNCONFIRMED);
+  CHECK(r.flags == RFD_FLAG_GATE_SKIPPED);
+  for (unsigned k = 0; k < 7U; k++) CHECK(r.observed[k] == RFD_UNREAD);
   free(m);
 }
 
@@ -828,7 +817,6 @@ int main(void)
   RUN(field_403_layout_writes_flow_control_to_its_named_register);
   RUN(field_403_lbt_rssi_drift_is_reported_at_its_named_register);
   RUN(plan_policies_follow_rollout_and_flow_control);
-  RUN(flight_gate_allows_only_startup_and_idle);
-  RUN(status_words_pack_the_report);
+  RUN(report_carries_what_the_port_packs);
   return 0;
 }

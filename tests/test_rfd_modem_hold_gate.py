@@ -94,6 +94,37 @@ static void station_write(uint8_t state) { has_value = 1; value = state; ++g_fli
 int main(int argc, char **argv) {
   assert(argc == 2 || argc == 3);
   if (argc == 3) image_id = (uint32_t)strtoul(argv[2], NULL, 10);
+  if (!strcmp(argv[1], "policy")) {
+    /* RF application policy (moved out of the driver): the gate admits
+     * Startup and Idle only (never PreFill, FillTest, Aborted), and the
+     * BOARD_HEALTH words 13, 15 and 22 pack the report. */
+    for (unsigned s = 0; s <= 255U; s++) assert(rfd_flight_state_safe((uint8_t)s) == (s <= 1U));
+    rfd_report_t r;
+    uint32_t w[3];
+    rfd_report_skipped(&r, RFD_MODE_FIX, RFD_FLAG_SAVED | RFD_FLAG_REBOOTED | RFD_FLAG_RESUMED);
+    r.outcome = RFD_OUT_APPLIED; r.map_source = RFD_MAP_ATI5;
+    const int32_t seen[7] = {64, 3968, 10, 10, 50, 32768, 0};
+    memcpy(r.observed, seen, sizeof(seen));
+    rfd_status_words(&r, false, w);
+    assert((w[0] & 0xFU) == 1U && ((w[0] >> 4) & 0xFU) == RFD_OUT_APPLIED);
+    assert(((w[0] >> 8) & 3U) == RFD_MAP_ATI5 && ((w[0] >> 10) & 3U) == RFD_MODE_FIX);
+    assert(((w[0] >> 12) & 1U) == 0U && ((w[0] >> 13) & 3U) == 0U);
+    assert(((w[0] >> 16) & 0xFFU) == (RFD_FLAG_SAVED | RFD_FLAG_REBOOTED | RFD_FLAG_RESUMED));
+    assert((w[0] >> 24) == 10U);
+    assert(w[1] == (3968U | (50U << 16)) && w[2] == (32768U | (64U << 16) | (10U << 24)));
+    const int32_t big[7] = {300, 70000, 255, 254, 65535, 65534, 5};
+    memcpy(r.observed, big, sizeof(big));       /* "254 or more", RTSCTS 2+ */
+    rfd_status_words(&r, false, w);
+    assert((w[0] >> 24) == 0xFEU && ((w[0] >> 13) & 3U) == 2U);
+    assert(w[1] == (0xFFFEU | (0xFFFEU << 16)) && w[2] == (0xFFFEU | (0xFEU << 16) | (0xFEU << 24)));
+    rfd_report_skipped(&r, RFD_MODE_SKIP, RFD_FLAG_GATE_SKIPPED);
+    rfd_status_words(&r, true, w);
+    assert(w[0] == (1U | (2U << 8) | (3U << 13) | (1U << 12) |
+                    ((uint32_t)RFD_FLAG_GATE_SKIPPED << 16) | (0xFFU << 24)));
+    assert(w[1] == 0xFFFFFFFFU && w[2] == 0xFFFFFFFFU);
+    puts("rfd port policy passed");
+    return 0;
+  }
   tick = 1000U;
   unsigned long boot_marker = 0;                 /* "<n>" or "p<n>": boot with this marker */
   const int marked = sscanf(argv[1] + (argv[1][0] == 'p'), "%lu", &boot_marker) == 1;
@@ -229,6 +260,16 @@ class RfdModemHoldGateTests(unittest.TestCase):
     def test_skipping_boot_without_a_radio_link_forgets_the_marker(self):
         marker = self.run_port("marker_skip").split()[0]
         self.assertEqual(self.boot("p" + marker), 0)
+
+    def test_application_gate_and_status_words_live_in_the_port(self):
+        self.assertIn("rfd port policy passed", self.run_port("policy"))
+        # The portable driver keeps only generic hooks: no flight phases and
+        # no BOARD_HEALTH layout.
+        driver = ((ROOT / "Core/Src/rfd_modem.c").read_text() +
+                  (ROOT / "Core/Inc/rfd_modem.h").read_text())
+        for name in ("rfd_flight_state_safe", "rfd_status_words", "BOARD_HEALTH",
+                     "Idle", "PreFill", "FillTest", "Aborted", "RRLS"):
+            self.assertNotIn(name, driver)
 
     def test_radio_refuses_the_hold_while_tx_owns_frames(self):
         radio = (ROOT / "Core/Src/radio.c").read_text()

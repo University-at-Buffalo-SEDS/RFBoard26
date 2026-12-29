@@ -1,9 +1,10 @@
 """Run the RFD modem check (Core/Src/rfd_modem.c) against a simulated modem.
 
-Covers parse/plan/apply, the flight gate, a modem that does not answer,
+Covers parse/plan/apply, the gate hook, a modem that does not answer,
 link-wide registers that are not rolled out, the RFD ASYNC 4.03 register
-layout (matched by ATI5 name) and the BOARD_HEALTH status block. Also checks
-that the startup wiring keeps the check skippable and bounded.
+layout (matched by ATI5 name) and the report the port packs. RF's gate policy
+and BOARD_HEALTH packing live in the port (test_rfd_modem_hold_gate.py). Also
+checks that the startup wiring keeps the check skippable and bounded.
 """
 
 import json

@@ -4,8 +4,9 @@
  * profile. Same algorithm and constants as GroundStation26
  * backend/src/comms/rfd_modem.rs; see GroundStation26 docs/backend/rfd-modem-check.md.
  *
- * This file is hardware independent: the board supplies byte I/O, a clock and
- * a gate. Registers are resolved by the name the modem reports in ATI5 (RFD
+ * This file is hardware and application independent: the board supplies byte
+ * I/O, a clock and a gate, and packs the report into its own status format
+ * (RFBoard26: Core/Src/rfd_modem_port.c). Registers are resolved by the name the modem reports in ATI5 (RFD
  * ASYNC 4.03 on RFD900x2 moves LBT_RSSI to S18 and RTSCTS to S19); the
  * documented number is only a fallback for reading, and writes go to the
  * modem's own register number. */
@@ -21,7 +22,8 @@ extern "C" {
 
 typedef enum { RFD_MODE_SKIP = 0, RFD_MODE_VERIFY = 1, RFD_MODE_FIX = 2 } rfd_mode_t;
 typedef enum { RFD_POLICY_FIX = 0, RFD_POLICY_REPORT = 1, RFD_POLICY_INFO = 2 } rfd_policy_t;
-/* Wire values (BOARD_HEALTH status block); same order as the GS outcomes. */
+/* Stable numeric values (a port may report them as is); same order as the
+ * GroundStation26 outcomes. */
 typedef enum {
   RFD_OUT_SKIPPED = 0, RFD_OUT_MATCHED = 1, RFD_OUT_APPLIED = 2, RFD_OUT_MISMATCH = 3,
   RFD_OUT_APPLY_FAILED = 4, RFD_OUT_VERIFY_FAILED = 5, RFD_OUT_NO_RESPONSE = 6,
@@ -39,7 +41,7 @@ typedef enum {
 #define RFD_FLAG_REBOOTED     0x02U /* ATZ sent */
 #define RFD_FLAG_RESUMED      0x04U /* data mode resumed with ATO */
 #define RFD_FLAG_FORWARDING   0x08U /* AT+F? lists forwarding entries */
-#define RFD_FLAG_GATE_SKIPPED 0x10U /* flight gate skipped or stopped it */
+#define RFD_FLAG_GATE_SKIPPED 0x10U /* the port's gate skipped or stopped it */
 #define RFD_FLAG_PENDING      0x20U /* check not finished yet */
 #define RFD_FLAG_ATTENTION    0x40U /* a warning the operator should see */
 #define RFD_FLAG_VERIFIED     0x80U /* skipped: this profile verified on an earlier boot */
@@ -48,7 +50,7 @@ typedef struct {
   uint32_t serial_baud, air_bps, max_data_bytes, max_retries, broadcast_retries;
   uint32_t serial_break_ms, tx_encapsulation, rx_encapsulation;
   bool hardware_flow_control;
-  /* Profile set on GS, RRLS and RF: only then are link-wide registers written. */
+  /* Profile set on every node of the link: only then are link-wide registers written. */
   bool rolled_out_all_nodes;
 } rfd_profile_values_t;
 
@@ -91,7 +93,8 @@ typedef struct {
   void *ctx;
 } rfd_io_t;
 
-/* True while reconfiguration is allowed (safe flight state). */
+/* True while reconfiguration is allowed. The port decides what that means
+ * (for example its application's safe states); the driver only obeys it. */
 typedef bool (*rfd_gate_fn)(void *ctx);
 
 void rfd_plan_init(rfd_plan_t *plan, const rfd_profile_values_t *p);
@@ -102,19 +105,6 @@ void rfd_report_skipped(rfd_report_t *r, rfd_mode_t mode, uint8_t flags);
 void rfd_modem_run(const rfd_io_t *io, const rfd_plan_t *plan, rfd_mode_t mode,
                    const rfd_timing_t *timing, rfd_gate_fn gate, void *gate_ctx,
                    bool allow_save, rfd_report_t *out);
-
-/* Flight gate, consulted throughout the check (which runs only at boot,
- * before the network starts): Startup and Idle only. PreFill, FillTest,
- * Aborted and every flight phase never run; a closed gate ends the check at
- * once (ATO, or ATZ for unsaved writes). */
-bool rfd_flight_state_safe(uint8_t state);
-
-/* BOARD_HEALTH words 13, 15 and 22 on RF (flags 4/32/64 stay clear):
- * w13: [3:0] version 1, [7:4] outcome, [9:8] map source, [11:10] mode,
- *      [12] rolled out, [14:13] RTSCTS (3 unread), [23:16] flags, [31:24] S5;
- * w15: S3 | S6 << 16;  w22: S11 | S2 << 16 | S4 << 24.
- * u16 fields 0xFFFF and u8 fields 0xFF mean unread; 0xFE is "254 or more". */
-void rfd_status_words(const rfd_report_t *r, bool rolled_out, uint32_t words[3]);
 
 #ifdef __cplusplus
 }

@@ -101,6 +101,31 @@ static uint32_t now_ms(void *ctx)
   return (uint32_t)(((uint64_t)tx_time_get() * 1000ULL) / TX_TIMER_TICKS_PER_SECOND);
 }
 
+/* --- RF application policy: gate and status block ------------------------
+ * The driver (rfd_modem.c) knows neither flight phases nor BOARD_HEALTH; both
+ * live here. */
+
+/* Startup and Idle only: PreFill and FillTest are hazardous, and an Abort
+ * sent over the radio there must never meet a held radio. */
+bool rfd_flight_state_safe(uint8_t state) { return state <= 1U; }
+
+/* Unread (negative) -> all ones; values at or above it -> all ones minus 1. */
+static uint32_t field(int32_t v, uint32_t ones)
+{
+  return v < 0 ? ones : ((uint32_t)v >= ones ? ones - 1U : (uint32_t)v);
+}
+
+void rfd_status_words(const rfd_report_t *r, bool rolled_out, uint32_t words[3])
+{
+  const int32_t *o = r->observed;
+  const uint32_t rts = o[6] < 0 ? 3U : (o[6] > 1 ? 2U : (uint32_t)o[6]);
+  words[0] = 1U | ((uint32_t)(r->outcome & 0xFU) << 4) | ((uint32_t)(r->map_source & 3U) << 8) |
+             ((uint32_t)(r->mode & 3U) << 10) | ((rolled_out ? 1U : 0U) << 12) | (rts << 13) |
+             ((uint32_t)r->flags << 16) | (field(o[3], 0xFFU) << 24);
+  words[1] = field(o[1], 0xFFFFU) | (field(o[4], 0xFFFFU) << 16);
+  words[2] = field(o[5], 0xFFFFU) | (field(o[0], 0xFFU) << 16) | (field(o[2], 0xFFU) << 24);
+}
+
 static void publish(const rfd_report_t *r)
 {
   uint32_t w[3];

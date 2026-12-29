@@ -297,12 +297,20 @@ reliable-command campaign; they do not replace physical command/receipt tests.
 
 Once per boot the board checks its own RFD900x against
 `config/rfd-profile.json` and repairs local drift (S6, S11, S13, RTSCTS),
-matching registers by the names the modem reports in `ATI5`. It runs when the
-first FLIGHT_STATE received after boot is Startup, Idle, PreFill or FillTest,
-never after a restored flight phase, and holds the radio only for the check
-itself (about 3 s, about 11 s if it writes, at most 40 s). Link-wide registers
+matching registers by the names the modem reports in `ATI5`. It runs at boot,
+before CAN and the SEDSnet router start, only from a restored Startup or Idle
+(or no restored phase), and holds the radio only for the check itself (about
+3 s, 10 to 14 s if it writes, at most 16 s). A boot of an image that already
+verified the profile skips it. Link-wide registers
 are written only with `--rfd-profile-rolled-out`. Select the mode with
 `build.py build --rfd-modem-check default|skip|verify|fix` (default: fix;
 skip for `SEDS_FIRMWARE_SIM_TEST=1`). The result is in BOARD_HEALTH words 13,
 15 and 22 and is shown in the ground station's Connectivity → Radio modem
 card. Details: GroundStation26 `docs/backend/rfd-modem-check.md`, phase 2.
+
+The modem driver (`Core/Src/rfd_modem.c`, `Core/Inc/rfd_modem.h`) is portable
+and application independent: it takes byte I/O, a clock and a gate callback
+(`rfd_gate_fn`) and fills an `rfd_report_t`. RF's policy lives in the port
+(`Core/Src/rfd_modem_port.c`, `Core/Inc/rfd_modem_port.h`): the gate
+`rfd_flight_state_safe` (Startup and Idle only) and `rfd_status_words`, which
+packs the report into BOARD_HEALTH words 13, 15 and 22.

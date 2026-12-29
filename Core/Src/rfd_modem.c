@@ -226,7 +226,7 @@ typedef struct {
 static uint32_t now(driver_t *d) { return d->io->now_ms(d->io->ctx); }
 
 /* Every wait passes here: the overall bound covers reboots and the verify,
- * and a closed flight gate stops the check within one poll. */
+ * and a closed gate stops the check within one poll. */
 static int left(driver_t *d, uint32_t *remaining)
 {
   const uint32_t elapsed = now(d) - d->start;
@@ -423,7 +423,7 @@ static void exit_command_mode(driver_t *d, rfd_report_t *r)
   (void)reboot(d, r);
 }
 
-/* Bound or flight gate hit: leave at once, without waiting for an answer.
+/* Bound or closed gate hit: leave at once, without waiting for an answer.
  * Unsaved writes are discarded by ATZ; otherwise "\r" cancels a pending
  * "+++" inside its guard time and ATO leaves command mode. */
 static void fast_exit(driver_t *d, rfd_report_t *r)
@@ -694,27 +694,4 @@ void rfd_modem_run(const rfd_io_t *io, const rfd_plan_t *plan, rfd_mode_t mode,
       out->outcome != RFD_OUT_SKIPPED) {
     out->flags |= RFD_FLAG_ATTENTION;
   }
-}
-
-/* --- flight gate and status block ---------------------------------------- */
-
-/* Startup and Idle only: PreFill and FillTest are hazardous, and an Abort
- * sent over the radio there must never meet a held radio. */
-bool rfd_flight_state_safe(uint8_t state) { return state <= 1U; }
-
-/* Unread (negative) -> all ones; values at or above it -> all ones minus 1. */
-static uint32_t field(int32_t v, uint32_t ones)
-{
-  return v < 0 ? ones : ((uint32_t)v >= ones ? ones - 1U : (uint32_t)v);
-}
-
-void rfd_status_words(const rfd_report_t *r, bool rolled_out, uint32_t words[3])
-{
-  const int32_t *o = r->observed;
-  const uint32_t rts = o[6] < 0 ? 3U : (o[6] > 1 ? 2U : (uint32_t)o[6]);
-  words[0] = 1U | ((uint32_t)(r->outcome & 0xFU) << 4) | ((uint32_t)(r->map_source & 3U) << 8) |
-             ((uint32_t)(r->mode & 3U) << 10) | ((rolled_out ? 1U : 0U) << 12) | (rts << 13) |
-             ((uint32_t)r->flags << 16) | (field(o[3], 0xFFU) << 24);
-  words[1] = field(o[1], 0xFFFFU) | (field(o[4], 0xFFFFU) << 16);
-  words[2] = field(o[5], 0xFFFFU) | (field(o[0], 0xFFU) << 16) | (field(o[2], 0xFFU) << 24);
 }
