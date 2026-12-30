@@ -46,7 +46,7 @@ class ManagedRefusalReceiptTests(unittest.TestCase):
                 'volatile uint32_t g_reliable_refusal_count;\n')
             exe = path / 'refusal'
             command = ['cc', '-std=c11', '-D_XOPEN_SOURCE=700', '-DTELEMETRY_ENABLED=1', '-Wall', '-Wextra',
-                       '-Werror', '-g', '-fsanitize=address,undefined', '-I' + str(path),
+                       '-Werror', '-Wno-attributes', '-g', '-fsanitize=address,undefined', '-I' + str(path),
                        '-I' + str(ROOT / 'Core/Inc'), '-I' + str(Path(sdk['header']).parent),
                        str(ROOT / 'Core/Src/flight_state_cache.c'), str(path / 'transport.c'),
                        str(ROOT / 'tests/native/managed_refusal_receipt.in.c'), sdk['archive'],

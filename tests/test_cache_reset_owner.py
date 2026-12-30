@@ -167,7 +167,7 @@ class ResetOwnerTests(unittest.TestCase):
         for name,source in HEADERS.items():(p/name).write_text(source)
         (p/'harness.c').write_text(HARNESS)
         cls.exe=p/'test'
-        subprocess.run(['cc','-DTELEMETRY_ENABLED=1','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(p),'-I',str(ROOT/'Core/Inc'),str(ROOT/'Core/Src/flight_state_cache.c'),str(ROOT/'Core/Src/board_recovery_query.c'),str(p/'harness.c'),'-o',str(cls.exe)],check=True)
+        subprocess.run(['cc','-DTELEMETRY_ENABLED=1','-std=c11','-Wall','-Wextra','-Werror','-Wno-attributes','-fsanitize=address,undefined','-I',str(p),'-I',str(ROOT/'Core/Inc'),str(ROOT/'Core/Src/flight_state_cache.c'),str(ROOT/'Core/Src/board_recovery_query.c'),str(p/'harness.c'),'-o',str(cls.exe)],check=True)
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
     def test_actual_owner_success_and_idempotency(self):self.run_case('success')

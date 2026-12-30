@@ -121,6 +121,7 @@ class StationTimeSteps(unittest.TestCase):
                  'ota_stream.c']
         cls.exe = p / 'steps'
         subprocess.run(['cc', '-DEXPECTED_CAP=32', '-DTELEMETRY_ENABLED=1', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-Wno-attributes',
                         '-Wno-unused-function', '-fsanitize=address,undefined', '-I' + str(fixture),
                         '-I' + str(ROOT / 'Core/Inc'), '-I' + str(ROOT / 'Bootloader'), '-I' + str(sdk / 'C-Headers'),
                         '-I' + str(lc / 'bootloader/include'), '-I' + str(lc / 'update_lib/include'),

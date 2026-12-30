@@ -63,7 +63,9 @@ class FlightStateOrderEpochs(unittest.TestCase):
             function(cache, 'flight_state_cache_order') + MAIN
         with tempfile.TemporaryDirectory() as directory:
             exe = Path(directory) / 'order'
-            build = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+            # The stamp helpers are static inline in this one translation unit: clang (Apple's
+            # too) warns on unused ones where GCC does not, so -Wno-unused-function.
+            build = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                                     '-fsanitize=address,undefined', '-x', 'c', '-', '-o', str(exe)],
                                    input=code, text=True, capture_output=True)
             self.assertEqual(build.returncode, 0, build.stderr)

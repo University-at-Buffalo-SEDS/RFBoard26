@@ -228,6 +228,7 @@ class FlightStatePersistenceRetryTests(unittest.TestCase):
         (root / "harness.c").write_text(HARNESS)
         cls.executable = root / "test"
         subprocess.run(["cc", "-DTELEMETRY_ENABLED=1", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-Wno-attributes",
                         "-fsanitize=address,undefined", "-I", str(root), "-I", str(ROOT / "Core/Inc"),
                         str(ROOT / "Core/Src/flight_state_cache.c"), str(root / "harness.c"),
                         "-o", str(cls.executable)], check=True)
