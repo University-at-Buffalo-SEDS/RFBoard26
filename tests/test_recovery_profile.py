@@ -1,4 +1,5 @@
 """Compile the production profile codec, queued driver and RX consumer."""
+import sys
 from pathlib import Path
 import json
 import subprocess
@@ -158,7 +159,7 @@ int main(void) {
             path = Path(directory)
             (path / "profile.c").write_text(code)
             subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
-                            "-fsanitize=address,undefined", "-fno-pie", "-no-pie",
+                            "-fsanitize=address,undefined", *([] if sys.platform == "darwin" else ["-fno-pie", "-no-pie"]),
                             "-I", str(ROOT / "Core/Inc"), str(path / "profile.c"),
                             "-o", str(path / "profile")], check=True)
             subprocess.run([str(path / "profile")], check=True)

@@ -5,6 +5,7 @@ FLASH_SR error bits (or OPTVERR from reset) are still set when the first boot
 provisions the persistent store. HAL reports any such bit as a failure of the
 next erase/program, which faulted the store owner and with it the OTA stream.
 """
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -103,6 +104,9 @@ int main(void)
 
 class FlashStaleStatusTests(unittest.TestCase):
     def test_stale_flash_status_does_not_fail_provisioning(self):
+        if sys.platform == 'darwin':
+            self.skipTest('the STM32 flash at 0x08000000 lies inside the 4 GB __PAGEZERO that macOS '
+                          'arm64 reserves, so it cannot be mapped at its link address')
         from native_sdk import configured_dependency_source
         launchcore = [configured_dependency_source(
             ROOT, "sedslaunchcore", "SDK_FREE_LAUNCHCORE_SOURCE") / "bootloader/include"]
