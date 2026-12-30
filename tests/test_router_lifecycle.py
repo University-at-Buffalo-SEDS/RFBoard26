@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from native_sdk import prepare_native_sdk
 from router_lifecycle_fixture import MOCK_HEADERS, assemble
-from corelib_src import corelib_include
+from corelib_src import corelib_include, corelib_src
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +30,10 @@ class RouterLifecycleTests(unittest.TestCase):
                    '-Wall', '-Wextra', '-Werror', '-Wno-attributes', '-g', '-fsanitize=address,undefined',
                    '-DCACHE_SOURCE="' + str(ROOT / 'Core/Src/flight_state_cache.c') + '"',
                    '-I' + str(cls.path), '-I' + str(ROOT / 'Core/Inc'), '-I' + str(corelib_include()),
-                   '-I' + str(Path(cls.sdk['header']).parent), str(source), cls.sdk['archive']]
+                   '-I' + str(Path(cls.sdk['header']).parent), str(source),
+                   # CoreLib SAFETY (the no-batch tuning in init), as the board builds it.
+                   '-DSEDS_CORE_FAIL_REPORT=0', str(corelib_src('safety.c')), str(corelib_src('report.c')),
+                   cls.sdk['archive']]
         # C-call redirection in the fixture forwards to the real library;
         # GNU --wrap and Linux-only -ldl are not required on macOS.
         if sys.platform == 'win32' and cls.sdk['archive'].endswith('.lib'):
@@ -86,6 +89,7 @@ class RouterLifecycleTests(unittest.TestCase):
     def test_flight_cache_enable_failure_keeps_relay_without_ready_cache(self): self.case('4')
     def test_flight_cache_callback_failure_keeps_relay_without_ready_cache(self): self.case('5')
     def test_underglow_failure_keeps_relay_and_retries(self): self.case('9')
+    def test_safety_declaration_failure_keeps_relay_and_retries(self): self.case('10')
     def test_retry_deadline_survives_uint32_rollover(self): self.case('rollover')
     def test_zero_deadline_sentinel_has_at_most_one_extra_tick(self): self.case('zero_deadline')
     def test_unlock_failure_is_not_reported_as_success(self): self.case('leave')

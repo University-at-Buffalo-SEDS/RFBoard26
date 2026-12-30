@@ -77,7 +77,7 @@ def assemble(root):
                  'TELEMETRY_UART_MAX_PAYLOAD', 'TELEMETRY_SERVICE_RETRY_MS', 'BOARD_CAN_NOMINAL_BIT_RATE',
                  'TELEMETRY_SERVICE_TIMESYNC', 'TELEMETRY_SERVICE_OTA',
                  'TELEMETRY_SERVICE_UNDERGLOW', 'TELEMETRY_SERVICE_FLIGHT_STATE',
-                 'TELEMETRY_SERVICE_ALL')
+                 'TELEMETRY_SERVICE_SAFETY', 'TELEMETRY_SERVICE_ALL')
     inputs = [source]
     for header in ('can_link.h', 'can_tx_queue.h', 'telemetry_uart.h'):
         path = root / 'Core/Inc' / header

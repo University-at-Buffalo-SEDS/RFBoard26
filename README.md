@@ -16,7 +16,8 @@ in `Core/Inc/telemetry_rate.h` (default: 1 Hz). Set a whole-number rate from
 sensor acquisition and link capacity; this is not a network variable.
 
 CMake fetches rolling SEDSNet `main`, SEDS LaunchCore 4.2 (pinned commit) and SEDS CoreLib 0.1.1
-(pinned commit; network stamp keys, the error log and the shared BOARD_HEALTH words, see
+(pinned commit; the safety-type declaration, SEDSnet tuning, network stamp keys, the error log and the
+shared BOARD_HEALTH words, see
 [docs/corelib.md](docs/corelib.md)). None of them is a submodule. LaunchCore generates the linker scripts from
 `Bootloader/board_config.h`, packages Slot A firmware, and reserves its approved
 persistent-data and delta-update regions.

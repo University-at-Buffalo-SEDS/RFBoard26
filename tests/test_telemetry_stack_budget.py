@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from corelib_src import corelib_src
 
 ROOT = Path(__file__).resolve().parents[1]
 # Bytes the radio TX callback (radio_uart_send_bytes_priority and the queue
@@ -29,11 +30,19 @@ class TelemetryStackBudgetTests(unittest.TestCase):
         fail after spending the stack at the bottom of the router chain."""
         source = (ROOT / 'Core/Src/telemetry.c').read_text()
         init = _function(source, 'static SedsResult init_telemetry_router_locked(void) {')
-        get = init.index('seds_get_runtime_tuning_config(&tuning)')
-        set_ = init.index('seds_set_runtime_tuning_config(&tuning)')
-        threshold = re.search(r'tuning\.payload_compress_threshold\s*=\s*SIZE_MAX\s*;', init)
+        # CoreLib SAFETY's no-batch tuning with compression off, before the
+        # router exists, its result checked.
+        call = init.index('seds_core_tuning_no_batch(true)')
+        self.assertLess(call, init.index('seds_router_new'))
+        self.assertRegex(init[call - 4:call + 60], r'if \(seds_core_tuning_no_batch\(true\) != SEDS_CORE_OK\)')
+        body = _function(corelib_src('safety.c').read_text(),
+                         'seds_core_status_t seds_core_tuning_no_batch(bool also_no_compress)')
+        get = body.index('seds_get_runtime_tuning_config(&tuning)')
+        set_ = body.index('seds_set_runtime_tuning_config(&tuning)')
+        threshold = re.search(r'tuning\.payload_compress_threshold\s*=\s*SIZE_MAX\s*;', body)
         self.assertIsNotNone(threshold, 'RF must disable transmit-side payload compression')
         self.assertTrue(get < threshold.start() < set_)
+        self.assertIn('if (also_no_compress)', body[get:threshold.start()])
 
     @unittest.skipUnless(shutil.which('arm-none-eabi-gcc'), 'ARM GNU tools required')
     def test_radio_tx_callback_frame_fits_budget(self):

@@ -5,10 +5,10 @@
 # used. FETCHCONTENT_SOURCE_DIR_SEDS_CORELIB points at a local checkout while
 # developing CoreLib itself. tests/corelib_src.py reads the pin below.
 #
-# Modules this board uses (docs/corelib.md): STAMP and HEALTH (header only),
-# LOG bound to the board at build time through Core/Inc/board_corelib_port.h.
-# SAFETY is always built but not called yet. ROUTER, CRC32 and PERSIST stay in
-# the board (docs/corelib.md says why).
+# Modules this board uses (docs/corelib.md): SAFETY (always built), STAMP and
+# HEALTH (header only), LOG bound to the board at build time through
+# Core/Inc/board_corelib_port.h. ROUTER, CRC32 and PERSIST stay in the board
+# (docs/corelib.md says why).
 include(FetchContent)
 if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
