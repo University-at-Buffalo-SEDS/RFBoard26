@@ -24,17 +24,36 @@ CoreLib's include path is used.
 |---|---|---|
 | `network_stamp.h` (48-bit stamp key, 0 = none) | CoreLib STAMP `seds/core/stamp.h` | `network_stamp.h` keeps `network_stamp_key/epoch/ms`, `NETWORK_STAMP_OF`, `NETWORK_STAMP_MS_MASK` as macros |
 | `board_temperature_math.h` | CoreLib HEALTH `seds_core_temperature_convert()` / `seds_core_temperature_pack()` | `board_temperature_math.h` keeps `board_temperature_convert/pack` as macros |
+| `log_error_impl[_locked]()` behind `log_error_{a,}synchronous()` (and the `asyncronous`/`syncronous` spellings), `print_telemetry_error()` | CoreLib LOG `seds_core_log_error_v()`, `seds_core_print_error()`, bound at build time by `Core/Inc/board_corelib_port.h` (`SEDS_CORE_PORT_HEADER`): router `g_router.r` made by `init_telemetry_router()`, lock `telemetry_router_enter/leave()`, sink `rf_printf` to stdout, type `SEDS_DT_TELEMETRY_ERROR` (SEDSnet's built-in 0) | the same five names in `telemetry.c` as thin wrappers |
 | BOARD_HEALTH words 0..4 and the TLSF words 7..10 with flag bit 0 in `board_health_poll()` | CoreLib HEALTH `seds_core_health_begin()`, `seds_core_health_put_tlsf()` | word 6 (watchdog mask, service faults, time-sync health), words 11..23 (CAN and UART drops, RFD modem check, radio TX timing) and the board flags stay in `board_health.c` |
 
 The stamp layout was already CoreLib's (epoch in bits 48..63, ms in bits
 0..47, 0 for a zero or out-of-range stamp), byte for byte, so the stored
 marks (recovery floor, command cutoff, last applied stamp) read the same.
 
+## The error log
+
+The error string frame is unchanged: the same 513-byte format buffer, the
+length clamped to 512 (the fix of fda2923 is CoreLib's too), sent with
+`seds_router_log_string_ex(router, SEDS_DT_TELEMETRY_ERROR, ...)`, queued for
+the asynchronous names and at once for the synchronous ones, under the
+router mutex, with the router made on first use. CoreLib 0.1.0 refused type 0
+and would have dropped every string; 0.1.1 sends the bound type as given.
+`print_telemetry_error()` writes `Error: <SEDSnet's text>\r\n` with
+`rf_printf` as before (nothing in a release image without the USB console);
+two corner cases differ: the text is cut at 95 bytes (SEDSnet 11.0's longest
+is 21), and if SEDSnet cannot produce the text the result is returned without
+the old follow-up TELEMETRY_ERROR frame. Nothing in this board calls these
+functions today, so the release image contains none of them; they stay for
+code that reports errors. `tests/test_corelib_log_router.py` sends through
+the actual wrappers into a real host SDK router and checks the frame its side
+emits is type 0 with the text; `tests/test_error_format_bounds.py` checks the
+clamp under ASan against CoreLib's `log.c` built with the board's port header.
+
 ## Not moved yet
 
-- **LOG** (`log_error_*`, `print_telemetry_error`) and **SAFETY** (the urgent
-  declaration of the safety types and the SEDSnet tuning): next, each in its
-  own change.
+- **SAFETY** (the urgent declaration of the safety types and the SEDSnet
+  tuning): next, in its own change.
 - **ROUTER**: not a drop-in. RF is a time source with GPS UTC and keeps its
   time-step policy (`timesync_step_policy.h`) and its router lock with owner
   tracking.
