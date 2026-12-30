@@ -1,6 +1,7 @@
 """Execute actual temperature state code with ADC calls stubbed, not its logic."""
 from pathlib import Path
 import subprocess,tempfile,unittest
+from corelib_src import corelib_include
 ROOT=Path(__file__).resolve().parents[1]
 def function(source,signature):
  start=source.index(signature);brace=source.index('{',start);depth=1;end=brace+1
@@ -68,7 +69,7 @@ int main(void){
  harness=harness.replace('START',str(start)+'U').replace('INIT_FAIL','true' if init_fails else 'false')
  with tempfile.TemporaryDirectory()as tmp:
   exe=Path(tmp)/'state'
-  subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(include),'-x','c','-','-o',str(exe)],input=harness,text=True,check=True)
+  subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(include),'-I'+str(corelib_include()),'-x','c','-','-o',str(exe)],input=harness,text=True,check=True)
   return subprocess.check_output([str(exe)],text=True)
 class TemperatureStateTests(unittest.TestCase):
  def test_first_tick_zero_failed_read_staleness_and_reentrant_retry(self):

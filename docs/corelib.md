@@ -1,0 +1,53 @@
+# SEDS CoreLib on the RF Board
+
+RFBoard26 takes [SEDS CoreLib](https://github.com/University-at-Buffalo-SEDS/seds-corelib),
+the shared application code of the SEDS boards, after the PowerBoard26 pilot.
+It uses CoreLib v0.1.1, pinned by commit
+`19e854fc985ec19355682ad91b678d36b40530c6` in `cmake/seds_corelib_fetch.cmake`,
+the same way as LaunchCore: the checkout is cached in
+`.deps/seds-corelib-<commit>/` (it survives `build.py clean`, and with that
+commit there no network is needed), and a cached checkout at any other commit
+is fetched again. `-DFETCHCONTENT_SOURCE_DIR_SEDS_CORELIB=/path` builds
+against a local CoreLib checkout instead.
+
+CoreLib is built with the board's toolchain and flags (it is added after
+SEDSnet and `TELEMETRY_ENABLED`), only with the modules below, and with
+`SEDS_CORE_FAIL_REPORT=OFF` (a failure is the returned status; no text tables).
+The release link is LTO, so the static library is archived with `gcc-ar`
+(CMake's IPO property on `seds_corelib`); everything CoreLib contributes is
+inlined into the board's functions. Without telemetry (`--no-telemetry`) only
+CoreLib's include path is used.
+
+## Where the code lives now
+
+| was in this repository | now | this board's name for it |
+|---|---|---|
+| `network_stamp.h` (48-bit stamp key, 0 = none) | CoreLib STAMP `seds/core/stamp.h` | `network_stamp.h` keeps `network_stamp_key/epoch/ms`, `NETWORK_STAMP_OF`, `NETWORK_STAMP_MS_MASK` as macros |
+| `board_temperature_math.h` | CoreLib HEALTH `seds_core_temperature_convert()` / `seds_core_temperature_pack()` | `board_temperature_math.h` keeps `board_temperature_convert/pack` as macros |
+| BOARD_HEALTH words 0..4 and the TLSF words 7..10 with flag bit 0 in `board_health_poll()` | CoreLib HEALTH `seds_core_health_begin()`, `seds_core_health_put_tlsf()` | word 6 (watchdog mask, service faults, time-sync health), words 11..23 (CAN and UART drops, RFD modem check, radio TX timing) and the board flags stay in `board_health.c` |
+
+The stamp layout was already CoreLib's (epoch in bits 48..63, ms in bits
+0..47, 0 for a zero or out-of-range stamp), byte for byte, so the stored
+marks (recovery floor, command cutoff, last applied stamp) read the same.
+
+## Not moved yet
+
+- **LOG** (`log_error_*`, `print_telemetry_error`) and **SAFETY** (the urgent
+  declaration of the safety types and the SEDSnet tuning): next, each in its
+  own change.
+- **ROUTER**: not a drop-in. RF is a time source with GPS UTC and keeps its
+  time-step policy (`timesync_step_policy.h`) and its router lock with owner
+  tracking.
+- **CRC32**: CoreLib's unit stays off the fast path until its self-test passes
+  and drops the board's split-call test; a behaviour change, so it is its own
+  later step.
+- **PERSIST**: new in CoreLib; the board's `persistent_store` records are not
+  replaced by CoreLib 0.1.1.
+
+## Tests
+
+`tests/corelib_src.py` finds the pinned CoreLib checkout (or
+`SEDS_CORELIB_DIR` / `FETCHCONTENT_SOURCE_DIR_SEDS_CORELIB`) and clones the
+pinned commit into `.deps/` when no build has fetched it yet. Host tests that
+compile board sources take `-I corelib_include()`; fixtures that paste
+`network_stamp.h` get CoreLib's `stamp.h` first (`tests/network_stamp_model.py`).

@@ -332,6 +332,10 @@ else()
     # Not defined → disabled
 endif()
 
+# SEDS CoreLib v0.1.1, pinned by commit (docs/corelib.md). After SEDSnet and
+# the TELEMETRY_ENABLED definition, so CoreLib builds with the same flags.
+include(cmake/seds_corelib_fetch.cmake)
+
 set(LAUNCHCORE_DEVICE_DEFINE STM32G491xx)
 set(LAUNCHCORE_CMSIS_DEVICE_DIR "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Include")
 set(LAUNCHCORE_HAL_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Inc")

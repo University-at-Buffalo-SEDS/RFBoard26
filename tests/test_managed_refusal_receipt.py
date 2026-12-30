@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from native_sdk import prepare_native_sdk
+from corelib_src import corelib_include
 
 ROOT = Path(__file__).resolve().parents[1]
 STUBS = {
@@ -47,7 +48,7 @@ class ManagedRefusalReceiptTests(unittest.TestCase):
             exe = path / 'refusal'
             command = ['cc', '-std=c11', '-D_XOPEN_SOURCE=700', '-DTELEMETRY_ENABLED=1', '-Wall', '-Wextra',
                        '-Werror', '-Wno-attributes', '-g', '-fsanitize=address,undefined', '-I' + str(path),
-                       '-I' + str(ROOT / 'Core/Inc'), '-I' + str(Path(sdk['header']).parent),
+                       '-I' + str(ROOT / 'Core/Inc'), '-I' + str(corelib_include()), '-I' + str(Path(sdk['header']).parent),
                        str(ROOT / 'Core/Src/flight_state_cache.c'), str(path / 'transport.c'),
                        str(ROOT / 'tests/native/managed_refusal_receipt.in.c'), sdk['archive'],
                        '-lpthread', '-lm']

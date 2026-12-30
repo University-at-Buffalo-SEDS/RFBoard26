@@ -14,6 +14,7 @@ first heard newer_age ms ago, no network time).
 from pathlib import Path
 import os, subprocess, tempfile, unittest
 from native_sdk import configured_dependency_source
+from corelib_src import corelib_include
 
 ROOT = Path(__file__).resolve().parents[1]
 CLOCK_OLD = 'SedsResult seds_router_get_network_time_ms(SedsRouter*r,uint64_t*out){sdk_unlocked();assert(r);*out=clock_ms;return SEDS_OK;}'
@@ -123,7 +124,7 @@ class StationTimeSteps(unittest.TestCase):
         subprocess.run(['cc', '-DEXPECTED_CAP=32', '-DTELEMETRY_ENABLED=1', '-std=c11', '-Wall', '-Wextra', '-Werror',
                         '-Wno-attributes',
                         '-Wno-unused-function', '-fsanitize=address,undefined', '-I' + str(fixture),
-                        '-I' + str(ROOT / 'Core/Inc'), '-I' + str(ROOT / 'Bootloader'), '-I' + str(sdk / 'C-Headers'),
+                        '-I' + str(ROOT / 'Core/Inc'), '-I' + str(corelib_include()), '-I' + str(ROOT / 'Bootloader'), '-I' + str(sdk / 'C-Headers'),
                         '-I' + str(lc / 'bootloader/include'), '-I' + str(lc / 'update_lib/include'),
                         *[str(ROOT / 'Core/Src' / n) for n in names], str(lc / 'bootloader/src/storage.c'),
                         str(lc / 'bootloader/src/persist.c'), str(lc / 'bootloader/src/crc32.c'), str(p / 'steps.c'),

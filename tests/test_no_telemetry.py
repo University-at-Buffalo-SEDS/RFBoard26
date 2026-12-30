@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 import build
+from corelib_src import corelib_include
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,7 +45,7 @@ void HAL_GPIO_WritePin(void*port,uint16_t pin,int state){assert(port==(void*)1&&
 int main(void){flight_state_cache_restore();flight_state_cache_restore();assert(flight_state_cache_has_value());assert(flight_state_cache_value()==2); /* retired FillTest restores as Fill */ av_bay_underglow_restore();av_bay_underglow_restore();assert(inits==2&&drives==1);return 0;}
 ''')
             executable=root/"restore"
-            subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-unknown-attributes","-I"+str(root),"-I"+str(ROOT/"Core/Inc"),str(ROOT/"Core/Src/flight_state_cache.c"),str(ROOT/"Core/Src/av_bay_underglow.c"),str(root/"restore.c"),"-o",str(executable)],check=True)
+            subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-unknown-attributes","-I"+str(root),"-I"+str(ROOT/"Core/Inc"),"-I"+str(corelib_include()),str(ROOT/"Core/Src/flight_state_cache.c"),str(ROOT/"Core/Src/av_bay_underglow.c"),str(root/"restore.c"),"-o",str(executable)],check=True)
             subprocess.run([str(executable)],check=True)
 
     def test_watchdog_without_sdk_requires_real_acquisition_progress(self):
@@ -92,5 +93,5 @@ int main(void){
 '''
         with tempfile.TemporaryDirectory() as directory:
             executable=Path(directory)/'watchdog'
-            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I',str(ROOT/'Core/Inc'),'-x','c','-','-o',str(executable)],input=stub+source+main,text=True,check=True)
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I',str(ROOT/'Core/Inc'),'-I',str(corelib_include()),'-x','c','-','-o',str(executable)],input=stub+source+main,text=True,check=True)
             subprocess.run([str(executable)],check=True,timeout=5)
